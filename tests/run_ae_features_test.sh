@@ -181,10 +181,10 @@ while [ "$T" -lt "$WAIT" ]; do
     grep -q '^done' "$PLOG" 2> /dev/null && break
     sleep 3
     T=$((T + 3))
-    # 430x211: "Advanced 3D is not supported" waits for OK. 494x200: "Crash Repair Options". 494x111: error box. 455x221: error box of After Effects 26.
+    # 430x211 (After Effects 24) and 440x230 (26, 27): "Advanced 3D is not supported" waits for OK. 494x200: "Crash Repair Options". 494x111: error box. 455x221: error box of After Effects 26.
     for X in $(xdotool search --onlyvisible --class afterfx 2> /dev/null); do
         case "$(xwininfo -id "$X" 2> /dev/null | awk '/Width:/{w=$2} /Height:/{h=$2} END{print w "x" h}')" in
-            430x211|494x200|494x111|455x221) xdotool key --window "$X" Return 2> /dev/null ;;
+            430x211|440x230|494x200|494x111|455x221) xdotool key --window "$X" Return 2> /dev/null ;;
         esac
     done
     for X in $(xdotool search --onlyvisible --name "System Compatibility Report" 2> /dev/null); do

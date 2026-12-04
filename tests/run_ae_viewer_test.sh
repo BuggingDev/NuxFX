@@ -78,11 +78,11 @@ T=0
 while [ "$T" -lt "$WAIT" ]; do
     sleep 10
     T=$((T + 10))
-    # 430x211: "Advanced 3D is not supported by the current hardware" (CUDA hidden) waits
-    # for OK. 494x200: "Crash Repair Options" (Continue is the default button).
+    # 430x211 (After Effects 24) and 440x230 (26, 27): "Advanced 3D is not supported by the current
+    # hardware" (no CUDA) waits for OK. 494x200: "Crash Repair Options" (Continue is the default button).
     for X in $(xdotool search --onlyvisible --class afterfx 2> /dev/null); do
         case "$(xwininfo -id "$X" 2> /dev/null | awk '/Width:/{w=$2} /Height:/{h=$2} END{print w "x" h}')" in
-            430x211|494x200) xdotool key --window "$X" Return 2> /dev/null ;;
+            430x211|440x230|494x200) xdotool key --window "$X" Return 2> /dev/null ;;
         esac
     done
     # Adobe's System Compatibility Report waits for a click on "Continue with known issues".

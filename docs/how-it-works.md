@@ -7,7 +7,7 @@ flowchart LR
     WINE -- "Direct3D 11" --> DXVK["DXVK 3.0.1"]
     WINE -- "Direct3D 12" --> VKD3D["vkd3d-proton 3.0.1"]
     WINE -- "OpenGL (Composition panel)" --> GL["Mesa OpenGL (EGL)"]
-    WINE -- "CUDA" --> NVCUDA["nvcuda bridge<br/>(nvidia-libs)"]
+    WINE -- "CUDA (NVIDIA only)" --> NVCUDA["nvcuda bridge<br/>(nvidia-libs)"]
     DXVK --> VK["Vulkan"]
     VKD3D --> VK
     VK -- "host driver: RADV, ANV, NVIDIA" --> GPU["GPU"]
@@ -40,6 +40,9 @@ flowchart LR
   (`prebuilt/manifest.txt` has their SHA-256 and the hash of the patch series). `install.sh`
   downloads them with `scripts/fetch_prebuilt.sh`, and builds from source with `build_dzn.sh` and
   `build_gl.sh` only when no package fits the system.
+- **CUDA** needs an NVIDIA GPU (the `libcuda.so.1` of its driver). With an AMD or Intel GPU `install.sh` leaves the CUDA
+  bridge out, After Effects renders in software and Advanced 3D is unavailable; both GPU routes work otherwise the same
+  way ([technical note 17](technical-note.md#17-amd-and-intel-gpus-december-2026)).
 - **Audio.** After Effects plays through winmm, Wine's PulseAudio driver and the machine's sound
   server (PulseAudio, or PipeWire's PulseAudio server). RAM preview needs that path to work or to be
   absent. The sound server of the Direct3D 12 route suspends its output when idle and does not resume

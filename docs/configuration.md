@@ -22,7 +22,7 @@ keep the `aegnux` name (`AEGNUX_*`, `~/.local/share/aegnux`), as in
 | `AEGNUX_PREBUILT_BASE_URL` | the one in `prebuilt/manifest.txt` | Read by `fetch_prebuilt.sh`: download the packages from this URL or local folder (a mirror, offline use). The SHA-256 of every package is still checked |
 | `AEGNUX_SYSTEM_GL` | `0` | `1` uses the distribution's OpenGL even when `AEGNUX_GL_PREFIX` exists |
 | `AEGNUX_REP_MOVSB` | `0` | `1` keeps glibc's `memcpy` on `rep movsb`. By default, on the Direct3D 12 route, `aegnux_env` sets a glibc tunable that avoids it: with `rep movsb` RAM preview ran at a fifth of real time |
-| `AEGNUX_DISABLE_CUDA` | `0` | `1` turns CUDA off for After Effects. It then renders in software and reports Advanced 3D as unsupported |
+| `AEGNUX_DISABLE_CUDA` | `0` | `1` turns CUDA off for After Effects. It then renders in software and reports Advanced 3D as unsupported. `install.sh` sets it when the host has no `libcuda` (an AMD or Intel GPU) and with `--no-cuda` |
 | `AEGNUX_DIRECTX_DISPLAY` | `0` | `1` keeps After Effects' DirectX display, and switches it back on where an earlier start disabled it (the panel stays empty while CUDA is used) |
 | `AEGNUX_GL_DISPLAY` | `0` | `1` keeps After Effects 26's OpenGL display surface on (under Wine its Composition, Layer and Footage panels stay black), and After Effects 27's hardware blit path (its frames in those panels stay black) |
 | `AEGNUX_SCR_AT_STARTUP` | `0` | `1` leaves After Effects 26's System Compatibility Report on at startup (it opens a box at every start that waits for a click) |

@@ -202,8 +202,9 @@ cd "$AE_DIR" || exit 1
 timeout $((WAIT + 60)) wine AfterFX.exe > "$WORK/out.log" 2> "$WORK/err.log" < /dev/null &
 disown $!
 
-# Dialogs: 430x211 (Advanced 3D not supported), 494x200 (Crash Repair Options), 494x111 (error
-# box), 494x141 (warning box) get Return. Every window size and title seen is logged.
+# Dialogs: 430x211 and 440x230 (Advanced 3D not supported, After Effects 24 and 26/27), 494x200 (Crash
+# Repair Options), 494x111 (error box), 494x141 (warning box) get Return. Every window size and title seen
+# is logged.
 (
     while :; do
         sleep 3
@@ -212,7 +213,7 @@ disown $!
             NAME=$(xdotool getwindowname "$X" 2> /dev/null | tr -d '\n')
             grep -qxF "$SZ $NAME" "$WORK/windows.log" 2> /dev/null || echo "$SZ $NAME" >> "$WORK/windows.log"
             case "$SZ" in
-                430x211|494x200|494x111|494x141)
+                430x211|440x230|494x200|494x111|494x141)
                     echo "$(date +%T) dismissed $SZ $NAME" >> "$WORK/dialogs.log"
                     xdotool key --window "$X" Return 2> /dev/null ;;
             esac

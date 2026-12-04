@@ -34,7 +34,8 @@ scripts/launch_ae.sh    # or start "After Effects (NuxFX)" from your application
 You need:
 
 - x86-64 Linux with `sudo`, about 10 GB of free disk space and internet access
-- a current NVIDIA driver (CUDA and Advanced 3D need an NVIDIA GPU)
+- a GPU with a current driver: with NVIDIA, After Effects uses CUDA and the Advanced 3D renderer; with AMD or Intel it
+  renders in software and Advanced 3D is unavailable ([Which GPU do I need?](#which-gpu-do-i-need))
 - the `Support Files` folder of your own After Effects 2024, 2026 or 2027 installation (on Windows:
   `C:\Program Files\Adobe\Adobe After Effects 2027\Support Files`; for 2026 and 2027 also the Windows
   folder with `--windows`, see [After Effects 2026](#after-effects-2026-265) and
@@ -51,7 +52,8 @@ skipped when you run it again. Options: `./install.sh --help`. Update: `git pull
 | Feature | Status |
 |---|---|
 | Composition panel and CUDA acceleration | Works |
-| Advanced 3D renderer: cameras, lights, shadows, extruded text, up to 1920x1080 | Works |
+| AMD and Intel GPUs | Software rendering (Mercury Software Only) without Advanced 3D; tested by hiding CUDA, not on AMD or Intel hardware yet ([Which GPU do I need?](#which-gpu-do-i-need)) |
+| Advanced 3D renderer: cameras, lights, shadows, extruded text, up to 1920x1080 | Works (NVIDIA) |
 | Classic 3D renderer and Direct3D 11 windows | Works |
 | 40 common effects, rendered with CUDA and in software | Work |
 | X11 and Wayland sessions | Work (Wayland through XWayland; tested on KDE Plasma's KWin and on sway) |
@@ -103,6 +105,7 @@ Tested on Arch Linux (the Direct3D 12 route) with After Effects 27.0, Wine 11.23
 | Import (H.264, HEVC, ProRes, PNG, JPEG, TIFF, EXR, PSD, WAV, MP3), expressions, saving and reopening, export to H.264 (MP4 with AAC), AVI, AIFF and a TIFF sequence | Work (`tests/run_ae_features_test.sh`) |
 | Startup scripts (ExtendScript, `app.scheduleTask`), which the tests drive After Effects with | Work |
 | Third-party `.aex` effects in the MediaCore folder | Load (164 non-Adobe effects listed); 19 of the first 20 applied and rendered: Cryptomatte, EXtractoR, IDentifier and Cycore's CC effects (`tests/run_ae_plugins_test.sh`; the 20th, Cineware, applies only to Cinema 4D layers) |
+| Without CUDA (the setup of an AMD or Intel GPU, tested with CUDA hidden): Composition panel, 40 effects, import and export | Work, in software mode; Advanced 3D is unavailable |
 | Roto Brush, Content-Aware Fill, RAM preview, Wayland | Not tested with 2027 yet |
 
 ### After Effects 2026 (26.5)
@@ -123,6 +126,7 @@ engine of After Effects 26 fails. Tested on Arch Linux with Wine 11.17, DXVK 3.0
 | H.264 (MP4 with audio), AVI, AIFF, PNG, TIFF and Photoshop sequence export | Work |
 | Photoshop-engine effects (Vibrance, Brightness & Contrast in software mode) | Work (the `vcruntime140_1.dll` above) |
 | Roto Brush (Object Matte), Content-Aware Fill | Work: a stroke makes the matte and propagates it to the other frames, and "Generate Fill Layer" writes its fill frames and fills the hole (needs the machine learning models above and dzn patch 28) |
+| Without CUDA (tested with CUDA hidden, on an install moved to Wine 11.23): Composition panel, 40 effects, import and export | Work, in software mode; Advanced 3D is unavailable |
 
 ![After Effects 2026 on Linux: Roto Brush with the Object Matte effect, the matte of the first frame in the Composition panel and the stroke on the Layer panel](docs/screenshots/after-effects-2026-roto-brush-stroke.png)
 
@@ -191,8 +195,17 @@ recommended. [Details](docs/wayland.md).
 
 ### Which GPU do I need?
 
-An NVIDIA GPU with a current driver: After Effects uses CUDA, and the Advanced 3D renderer needs it.
-AMD and Intel GPUs were not tested.
+An NVIDIA GPU with a current driver gives CUDA acceleration and the Advanced 3D renderer, which needs CUDA.
+
+An AMD or Intel GPU has no CUDA. `install.sh` then skips the CUDA bridge and After Effects renders in software (Mercury
+Software Only): the Composition panel, effects, import and export work as with NVIDIA, the effects that After Effects
+accelerates with CUDA run on the CPU, and Advanced 3D is unavailable (After Effects says "Advanced 3D is not supported
+by the current hardware"; choose "Never Again" in that box and the Classic 3D renderer). `scripts/doctor.sh` names the
+GPU that Wine shows to After Effects. This mode was tested by hiding CUDA on the NVIDIA test machine (`AEGNUX_DISABLE_CUDA=1`): the effects,
+Composition panel and import/export tests pass with After Effects 26.5 and 27.0. It has not run on AMD or Intel hardware
+yet; reports with the output of `scripts/doctor.sh` are welcome. After Effects 26 and 27 also contain a DirectX
+(Direct3D 12) GPU mode, but they do not offer it here
+([technical note](docs/technical-note.md#17-amd-and-intel-gpus-december-2026)).
 
 ### Which Linux distributions are supported?
 
@@ -229,7 +242,7 @@ More: [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ### What does not work yet?
 
-The Cinema 4D renderer (it needs Maxon's `cineware.dll`), sharing images between CUDA and Direct3D, and imported 3D models (not tested). AMD and Intel GPUs and bare hardware were not tested.
+The Cinema 4D renderer (it needs Maxon's `cineware.dll`), sharing images between CUDA and Direct3D, and imported 3D models (not tested). AMD and Intel GPUs render in software (that mode was tested by hiding CUDA, not on their hardware), and bare hardware was not tested.
 The full list: [docs/known-issues.md](docs/known-issues.md).
 
 ## Documentation

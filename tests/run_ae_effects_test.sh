@@ -1,27 +1,32 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 NuxFX contributors
-# Effects coverage check, in CUDA mode and in software mode. Starts After Effects with a
+# Effects coverage check, in a GPU mode and in software mode. Starts After Effects with a
 # temporary startup script that applies about 40 common effects, by match name, each with one
 # non-default parameter (the EFFECTS list of the startup script). Most effects go on an adjustment
 # layer over a small test pattern (a gradient and two solids); the alpha-based ones (Drop Shadow,
 # Stroke) go on the red box, because an adjustment layer has no alpha. Every effect has its own
-# comp. Frame 0 of each comp is rendered with the project in the CUDA mode and again with
+# comp. Frame 0 of each comp is rendered with the project in a GPU mode and again with
 # GpuAccelType.SOFTWARE, and a base comp without effect is rendered in both modes as the reference.
+# The GPU mode is CUDA when After Effects offers it (app.availableGPUAccelTypes), otherwise the first
+# other GPU mode it offers, or the one AEGNUX_FX_GPU names. Without CUDA (an AMD or Intel GPU, or
+# AEGNUX_DISABLE_CUDA=1) After Effects 26 and 27 offer no GPU mode under NuxFX, and both passes run in
+# software: the effects are checked, the GPU/software comparison is not.
 # The PNGs are kept in AEGNUX_TEST_DIR/effects. The script reports the outcome in the names of the
 # comps of a project it saves (scripts may not write files), in the form
 # FX<nn>_<label>_app<0|1>_<parameter>_<mode>_<status>_<mode>_<status>. The shell then reads the frames.
 # Per effect it reports: the change against the base comp ("vs base"), the difference between the
-# CUDA and software frames, BLANK for a single-colour frame, NO VISIBLE CHANGE when the frame is
+# GPU and software frames, BLANK for a single-colour frame, NO VISIBLE CHANGE when the frame is
 # within 0.5 of the base, and NOT FOUND when AE has no such match name. Match names given as
 # AUTO:<display name> are looked up in app.effects at run time.
 # Passes when After Effects stayed up to the end and every applied effect rendered a frame in both
-# modes. Blank frames, unchanged frames, CUDA/software differences and missing match names are
+# modes. Blank frames, unchanged frames, GPU/software differences and missing match names are
 # reported but do not fail the test.
 #
 # Env knobs: AEGNUX_TEST_WAIT (seconds, default 420), AEGNUX_TEST_DELAY (seconds before the script
 # runs, default 30), AEGNUX_TEST_XVFB (1 = private display, default), AEGNUX_FX_LIMIT (test only the
-# first N effects, default all), AEGNUX_TEST_DIR (frames and screenshots), AEGNUX_TEST_LOGDIR (keeps
+# first N effects, default all), AEGNUX_FX_GPU (the GpuAccelType of the first pass, such as CUDA or
+# DIRECTX; default: chosen as above), AEGNUX_TEST_DIR (frames and screenshots), AEGNUX_TEST_LOGDIR (keeps
 # the Wine output). Same prerequisites and Xvfb handling as tests/run_ae_viewer_test.sh. The
 # startup script is placed in "$AE_DIR/Scripts/Startup" and removed afterwards. Any running After
 # Effects of this prefix is stopped.
@@ -31,6 +36,8 @@ S="$HERE/../scripts"
 . "$S/common.sh"
 WAIT="${AEGNUX_TEST_WAIT:-420}"
 LIMIT="${AEGNUX_FX_LIMIT:-0}"
+# a GpuAccelType name, upper case letters only (it is written into the startup script)
+FX_GPU=$(printf '%s' "${AEGNUX_FX_GPU:-}" | tr -cd 'A-Za-z' | tr 'a-z' 'A-Z')
 # The number of effects in the EFFECTS list of the startup script.
 EXPECT=40
 if [ "$LIMIT" -gt 0 ] && [ "$LIMIT" -lt "$EXPECT" ]; then EXPECT="$LIMIT"; fi
@@ -41,8 +48,8 @@ for t in xdotool xwininfo python3 gcc; do
         exit 1
     fi
 done
-if [ "${AEGNUX_DISABLE_CUDA:-0}" = 1 ]; then
-    echo "note: AEGNUX_DISABLE_CUDA is 1, so both passes render in software and the comparison is void"
+if [ "${AEGNUX_DISABLE_CUDA:-0}" = 1 ] && [ -z "$FX_GPU" ]; then
+    echo "note: AEGNUX_DISABLE_CUDA is 1, so the first pass uses the GPU mode After Effects offers without CUDA, if any (else software)"
 fi
 WORK=$(mktemp -d) || exit 1
 gcc -O1 -o "$WORK/xcap" "$S/tools/xcap.c" -lX11 || exit 1
@@ -90,6 +97,7 @@ rm -rf "$FXDIR"
 cat > "$JSX" << EOF
 var U = "$U";
 var LIMIT = $LIMIT;
+var GPU_WANT = "$FX_GPU";
 EOF
 cat >> "$JSX" << 'EOF'
 var outDir = "C:/users/" + U + "/";
@@ -244,7 +252,7 @@ function renderTo(comp, fileName) {
 }
 
 // Lookup info: the GPU modes, and the display names that the AUTO entries are resolved from.
-var knownKeys = ["CUDA", "SOFTWARE", "METAL", "OPENCL", "VULKAN", "NONE"];
+var knownKeys = ["CUDA", "DIRECTX", "SOFTWARE", "METAL", "OPENCL", "VULKAN", "NONE"];
 var startKey = "unknown";
 for (var k = 0; k < knownKeys.length; k++) {
     if (hasGpu(knownKeys[k]) && app.project.gpuAccelType == GpuAccelType[knownKeys[k]]) { startKey = knownKeys[k]; }
@@ -252,6 +260,22 @@ for (var k = 0; k < knownKeys.length; k++) {
 var enumKeys = [];
 try { for (var ek in GpuAccelType) { enumKeys.push(alnum(ek)); } } catch (e) { enumKeys.push("noenum"); }
 app.project.items.addComp("FXMODE_" + alnum(startKey) + "_" + enumKeys.join("_"), 480, 270, 1.0, 1, 30);
+// The GPU modes this machine offers (app.availableGPUAccelTypes), by name.
+var availKeys = [];
+var availApi = true;
+try {
+    var av = app.availableGPUAccelTypes;
+    for (var a = 0; a < av.length; a++) {
+        for (var k = 0; k < knownKeys.length; k++) {
+            if (hasGpu(knownKeys[k]) && av[a] == GpuAccelType[knownKeys[k]]) { availKeys.push(knownKeys[k]); }
+        }
+    }
+} catch (e) { availApi = false; }
+function offered(key) {
+    for (var a = 0; a < availKeys.length; a++) { if (availKeys[a] === key) { return true; } }
+    return false;
+}
+app.project.items.addComp("FXAVAIL_" + (availApi ? (availKeys.length > 0 ? availKeys.join("_") : "empty") : "noapi"), 480, 270, 1.0, 1, 30);
 var findApi = "noapi";
 try {
     findApi = "n" + app.effects.length;
@@ -266,7 +290,19 @@ try {
     }
 } catch (e) { findApi = "err" + alnum(e); }
 app.project.items.addComp("FINDAPI_" + findApi, 480, 270, 1.0, 1, 30);
-var pass1Key = hasGpu("CUDA") ? "CUDA" : startKey;
+// Pass 1: AEGNUX_FX_GPU; else CUDA when it is offered, else the first other GPU mode offered, else software (a
+// project can start in CUDA where CUDA is not offered, and then reads back as no known mode); when After Effects has
+// no list of the modes it offers, CUDA; else the mode the project started in.
+var pass1Key = startKey;
+if (GPU_WANT !== "") {
+    pass1Key = GPU_WANT;
+} else if (availApi) {
+    if (hasGpu("SOFTWARE")) { pass1Key = "SOFTWARE"; }
+    var prefer = ["CUDA", "DIRECTX", "OPENCL", "METAL", "VULKAN"];
+    for (var q = 0; q < prefer.length; q++) { if (offered(prefer[q])) { pass1Key = prefer[q]; break; } }
+} else if (hasGpu("CUDA")) {
+    pass1Key = "CUDA";
+}
 var pass2Key = hasGpu("SOFTWARE") ? "SOFTWARE" : "none";
 
 var n = (LIMIT > 0 && LIMIT < EFFECTS.length) ? LIMIT : EFFECTS.length;
@@ -280,8 +316,8 @@ function nameComp(i, g1, s1, g2, s2) {
     } catch (e) { }
 }
 
-// Pass 1: CUDA (or the start mode when CUDA is not offered). The base comp has no effect and is
-// the reference for "changed by the effect".
+// Pass 1: the GPU mode chosen above. The base comp has no effect and is the reference for
+// "changed by the effect".
 var g1 = setGpu(pass1Key);
 var baseComp = app.project.items.addComp("fx base", 480, 270, 1.0, 1, 30);
 buildPattern(baseComp);
@@ -380,9 +416,10 @@ while [ "$T" -lt "$WAIT" ]; do
         NM=$(xdotool getwindowname "$X" 2> /dev/null)
         if [ $((T % 30)) -eq 0 ]; then echo "t=${T}s: window $X $G [$NM]" >> "$AEGNUX_TEST_DIR/effects_windows.log"; fi
         case "$G" in
-            # 430x211 and 494x200 are AE's own dialogs, 494x111 an error box, 494x141 a warning box
-            # (as seen for the Cinema 4D renderer). Return is the default button of each.
-            430x211|494x200|494x111|494x141)
+            # 430x211 and 440x230 ("Advanced 3D is not supported" of After Effects 24 and 26/27, without CUDA)
+            # and 494x200 are AE's own dialogs, 494x111 an error box, 494x141 a warning box (as seen for the
+            # Cinema 4D renderer). Return is the default button of each.
+            430x211|440x230|494x200|494x111|494x141)
                 xdotool key --window "$X" Return 2> /dev/null
                 DIALOGS=$((DIALOGS + 1))
                 echo "t=${T}s: dismissed a $G dialog [$NM]" >> "$AEGNUX_TEST_DIR/effects_windows.log" ;;
@@ -478,6 +515,9 @@ for m in sorted(set(re.findall(rb'FIND_[A-Za-z0-9_]{0,120}', data))):
 modes = re.findall(rb'FXMODE_([A-Za-z0-9_]*)', data)
 if modes:
     print('GPU modes: start %s; enum: %s' % tuple(modes[0].decode().split('_', 1)))
+avail = re.findall(rb'FXAVAIL_((?:CUDA|DIRECTX|SOFTWARE|METAL|OPENCL|VULKAN|NONE|empty|noapi)(?:_(?:CUDA|DIRECTX|SOFTWARE|METAL|OPENCL|VULKAN|NONE))*)', data)
+if avail:
+    print('GPU modes offered by After Effects: %s' % avail[0].decode().replace('_', ', '))
 # The status words are matched as whole words: the project stores the names without a terminator, so a
 # greedy match would run into the binary bytes that follow (seen as "okLIST").
 pat = rb'FX(\d\d)_([A-Za-z0-9]*)_(app[01])_(p[01fn][A-Za-z0-9]{0,30})_([A-Za-z]*)_(ok|nof|skip|pending|err[A-Za-z0-9]{0,40})_([A-Za-z]*)_(ok|nof|skip|pending|err[A-Za-z0-9]{0,40})'
@@ -493,12 +533,14 @@ else:
     errors += 1
 applied = blank = unchanged = identical = big = 0
 maxdiff = 0.0
-print('%-4s %-20s %-7s %-26s %-9s %-9s %-8s %-8s %s' % ('nn', 'effect', 'applied', 'parameter', 'CUDA', 'SOFTWARE', '|C-S|', 'vs base', 'result'))
+pass1_modes = set()
+print('%-4s %-20s %-7s %-26s %-11s %-11s %-8s %-8s %s' % ('nn', 'effect', 'applied', 'parameter', 'GPU pass', 'SOFTWARE', '|G-S|', 'vs base', 'result'))
 for nn, label, app, par, m1, s1, m2, s2 in rows:
     nn, label, app, par, m1, s1, m2, s2 = [x.decode() for x in (nn, label, app, par, m1, s1, m2, s2)]
     if app != 'app1':
-        print('%-4s %-20s %-7s %-26s %-9s %-9s %-8s %-8s %s' % (nn, label, 'no', '-', '-', '-', '-', '-', 'NOT FOUND'))
+        print('%-4s %-20s %-7s %-26s %-11s %-11s %-8s %-8s %s' % (nn, label, 'no', '-', '-', '-', '-', '-', 'NOT FOUND'))
         continue
+    pass1_modes.add(m1)
     applied += 1
     kind = par[:2]
     pname = par[2:]
@@ -512,7 +554,7 @@ for nn, label, app, par, m1, s1, m2, s2 in rows:
         ptxt = 'NONE FOUND'
     if s1 != 'ok' or s2 != 'ok':
         errors += 1
-        print('%-4s %-20s %-7s %-26s %-9s %-9s %-8s %-8s %s' % (nn, label, 'yes', ptxt[:26], m1 + ' ' + s1, m2 + ' ' + s2, '-', '-', 'RENDER ERROR'))
+        print('%-4s %-20s %-7s %-26s %-11s %-11s %-8s %-8s %s' % (nn, label, 'yes', ptxt[:26], m1 + ' ' + s1, m2 + ' ' + s2, '-', '-', 'RENDER ERROR'))
         continue
     p1 = os.path.join(fxdir, 'aegnux_fx_%s_p1.png' % nn)
     p2 = os.path.join(fxdir, 'aegnux_fx_%s_p2.png' % nn)
@@ -524,7 +566,7 @@ for nn, label, app, par, m1, s1, m2, s2 in rows:
         diff = mean_abs_diff(a, b) if len(a) == len(b) else None
         if len(base_a) == len(a):
             changed = mean_abs_diff(a, base_a)
-        for name, flat in (('CUDA', a), ('SOFTWARE', b)):
+        for name, flat in (('the GPU pass', a), ('SOFTWARE', b)):
             counts = collections.Counter(flat[i:i + 3] for i in range(0, len(flat), 3))
             top, n = counts.most_common(1)[0]
             if n * 1000 >= (len(flat) // 3) * 999 or len(counts) < 2:
@@ -543,14 +585,16 @@ for nn, label, app, par, m1, s1, m2, s2 in rows:
             identical += 1
         if diff > 2.0:
             big += 1
-            flags.append('CUDA-SW > 2.0')
+            flags.append('GPU-SW > 2.0')
     verdict = 'OK' if not flags else '; '.join(flags)
-    print('%-4s %-20s %-7s %-26s %-9s %-9s %-8s %-8s %s' % (
+    print('%-4s %-20s %-7s %-26s %-11s %-11s %-8s %-8s %s' % (
         nn, label, 'yes', ptxt[:26], m1 + ' ok', m2 + ' ok',
         '-' if diff is None else '%.2f' % diff,
         '-' if changed is None else '%.2f' % changed, verdict))
 listed = len(rows)
-print('summary: %d of %d effects reported, %d applied, %d render errors, %d blank frames, %d with no visible change (vs base < 0.5), %d identical CUDA/software, %d with CUDA/software difference above 2.0 (max %.2f)' % (
+if pass1_modes and not (pass1_modes - {'SOFTWARE', 'other', 'none', 'noset'}):
+    print('note: the GPU pass ran as %s: After Effects offered or took no GPU mode, so the GPU/software comparison says nothing' % '/'.join(sorted(pass1_modes)))
+print('summary: %d of %d effects reported, %d applied, %d render errors, %d blank frames, %d with no visible change (vs base < 0.5), %d identical GPU/software, %d with GPU/software difference above 2.0 (max %.2f)' % (
     listed, expected, applied, errors, blank, unchanged, identical, big, maxdiff))
 ok = done and not crashed and listed >= expected and errors == 0 and applied >= 1
 sys.exit(0 if ok else 1)
@@ -559,7 +603,7 @@ RC=$?
 echo "dialogs dismissed: $DIALOGS (see $AEGNUX_TEST_DIR/effects_windows.log)"
 if [ "$CRASHED" -eq 1 ]; then echo "After Effects exited before the end of the run"; fi
 if [ "$RC" -eq 0 ]; then
-    echo "PASS: After Effects stayed up to the end and every applied effect rendered a frame in CUDA and in software mode"
+    echo "PASS: After Effects stayed up to the end and every applied effect rendered a frame in the GPU mode and in software mode"
 elif [ "$CRASHED" -eq 1 ] || [ "$DONE" -eq 0 ]; then
     echo "FAIL: the run did not finish (After Effects exited or timed out; partial results in $FXDIR)"
 else

@@ -323,14 +323,32 @@ for dll in dxgi.dll d3d11.dll d3d12.dll d3d12core.dll; do
     fi
 done
 
+echo "GPU"
+# The GPUs Wine shows to After Effects (it lists them in the prefix registry at its first start with a display).
+GPUS=$(aegnux_wine_gpus)
+if [ -z "$GPUS" ]; then
+    ok "Wine has not listed a GPU yet (it does at its first start with a display)"
+else
+    while IFS=$'\t' read -r ven name; do
+        case "$ven" in
+            1414) warn "GPU: $name, a software adapter: the host gives this route no GPU (its GPU driver is missing or too old), so everything runs on the CPU" ;;
+            *) ok "GPU: $name ($(aegnux_gpu_vendor_name "$ven"))" ;;
+        esac
+    done <<< "$GPUS"
+fi
+
 echo "CUDA and the Composition panel"
 CUDA_LIB=""
 for l in "$AEGNUX_D3D12_LIBDIR/libcuda.so.1" $(ldconfig -p 2>/dev/null | sed -n 's/.*libcuda\.so\.1 .*=> //p'); do
     if [ -e "$l" ]; then CUDA_LIB=$l; break; fi
 done
-if [ "${AEGNUX_DISABLE_CUDA:-0}" = 1 ]; then
-    ok "CUDA hidden from AE: nvcuda and nvcuvid are disabled, and launch_ae.sh sets DZN_DEBUG=nocudauuid so dzn does not query CUDA. AE renders in software; Advanced 3D is unavailable"
-elif [ -n "$CUDA_LIB" ] && [ -e "$SYS32/nvcuda.dll" ]; then
+# What After Effects renders with on a host without CUDA (AMD and Intel GPUs).
+NO_CUDA_RENDER="AE renders in software (Mercury Software Only); Advanced 3D is unavailable"
+if [ -z "$CUDA_LIB" ]; then
+    ok "no CUDA on this host (CUDA needs an NVIDIA GPU and its driver): $NO_CUDA_RENDER"
+elif [ "${AEGNUX_DISABLE_CUDA:-0}" = 1 ]; then
+    ok "CUDA hidden from AE: nvcuda and nvcuvid are disabled, and launch_ae.sh sets DZN_DEBUG=nocudauuid so dzn does not query CUDA. $NO_CUDA_RENDER"
+elif [ -e "$SYS32/nvcuda.dll" ]; then
     ok "CUDA available to AE ($CUDA_LIB)"
     if [ "${AEGNUX_DIRECTX_DISPLAY:-0}" = 1 ]; then
         warn "AEGNUX_DIRECTX_DISPLAY=1: the Composition panel stays empty while CUDA is in use"
@@ -345,7 +363,7 @@ elif [ -n "$CUDA_LIB" ] && [ -e "$SYS32/nvcuda.dll" ]; then
         if [ "$APPLIED" = 0 ]; then warn "display settings not applied yet (launch_ae.sh or scripts/ae_prefs.sh applies them)"; fi
     fi
 else
-    ok "CUDA not available: AE renders in software and does not use its DirectX display"
+    warn "the host has CUDA ($CUDA_LIB) but the prefix has no CUDA bridge (nvcuda.dll): $NO_CUDA_RENDER. Run ./install.sh to add it"
 fi
 
 echo "Test tools (tests/)"

@@ -154,8 +154,8 @@ EOF
     fi
 fi
 
-# Dismiss the windows that wait for input: 430x211 ("Advanced 3D is not supported"), 494x200 (Crash
-# Repair Options) and Adobe's System Compatibility Report. They are X windows and show up on the X
+# Dismiss the windows that wait for input: 430x211 and 440x230 ("Advanced 3D is not supported", After
+# Effects 24 and 26/27), 494x200 (Crash Repair Options) and Adobe's System Compatibility Report. They are X windows and show up on the X
 # display of XWayland; with Wine's Wayland driver there is nothing to find.
 T=0
 while [ "$T" -lt "$WAIT" ]; do
@@ -165,7 +165,7 @@ while [ "$T" -lt "$WAIT" ]; do
     [ -n "$XD" ] || continue
     for X in $(DISPLAY="$XD" xdotool search --onlyvisible --class afterfx 2> /dev/null); do
         case "$(DISPLAY="$XD" xwininfo -id "$X" 2> /dev/null | awk '/Width:/{w=$2} /Height:/{h=$2} END{print w "x" h}')" in
-            430x211|494x200) DISPLAY="$XD" xdotool key --window "$X" Return 2> /dev/null ;;
+            430x211|440x230|494x200) DISPLAY="$XD" xdotool key --window "$X" Return 2> /dev/null ;;
         esac
     done
     for X in $(DISPLAY="$XD" xdotool search --onlyvisible --name "System Compatibility Report" 2> /dev/null); do

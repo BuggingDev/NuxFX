@@ -273,6 +273,10 @@ tar -xJf ~/nvidia-libs-v1.0.2.tar.xz -C "$WINEPREFIX/nvidia-libs"
 
 The installer links the DLLs from that folder into the prefix, so keep the folder.
 
+With an AMD or Intel GPU there is no CUDA: skip this step and put `AEGNUX_DISABLE_CUDA=1` into
+`~/.config/aegnux/aegnux.conf`, as `install.sh` does on a host without `libcuda`. After Effects then renders in
+software, and the Advanced 3D renderer is unavailable.
+
 ## 8. After Effects
 
 Copy the contents of the `Support Files` folder of your After Effects installation (2024 24.6.2,

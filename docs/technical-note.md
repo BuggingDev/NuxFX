@@ -418,3 +418,29 @@ After Effects 27.0 stopped at three places before it showed a usable window. In 
    After Effects 2027") copies the file of the Windows installation into the prefix's `system32` and sets
    `ucrtbase=native,builtin` for `AfterFX.exe` only, so Wine's own programs keep Wine's copy; `wineboot -u` leaves a DLL
    that is not Wine's in place (`create_fake_dll()` in `dlls/setupapi/fakedll.c`).
+
+## 17. AMD and Intel GPUs (December 2026)
+
+Without CUDA (an AMD or Intel GPU, or `AEGNUX_DISABLE_CUDA=1`) the setup differs in three places: `install.sh` skips the
+CUDA bridge and writes `AEGNUX_DISABLE_CUDA=1`, `aegnux_env` disables `nvcuda` and `nvcuvid` and sets
+`DZN_DEBUG=nocudauuid`, and After Effects renders with Mercury Software Only. The rest does not depend on the vendor:
+DXVK, vkd3d-proton, and on the Direct3D 12 route dzn and Mesa's d3d12 OpenGL driver (on a native host the GPU's own
+Vulkan and OpenGL drivers). The measurements below hid CUDA on the NVIDIA test machine; no AMD or Intel GPU was
+available. `scripts/doctor.sh` names the GPU that Wine shows to After Effects (the PCI device Wine writes into the prefix
+registry, `aegnux_wine_gpus` in `common.sh`).
+
+1. With CUDA hidden, After Effects 26.5 and 27.0 offer only `GpuAccelType.SOFTWARE` (`app.availableGPUAccelTypes`).
+   `tests/run_ae_effects_test.sh` renders all 40 effects; its GPU pass falls back to software, so both passes give the
+   same frames.
+2. New comps use the Advanced 3D renderer, and without CUDA After Effects 26 and 27 open "Advanced 3D is not supported by
+   the current hardware" when the first comp of a session is made. The box (440x230 pixels; 430x211 in 24) waits for OK,
+   and a startup script that made the comp waits with it. The tests dismiss both sizes.
+3. DirectX compute. `GPUFoundation.dll` of 26 and 27 has a Direct3D 12 compute backend (`VDirectXDevice`;
+   `AfterFXLib.dll` names the mode "Mercury GPU Acceleration (DirectX)", `GpuAccelType.DIRECTX`), which here would run on
+   any GPU through vkd3d-proton. It is not tried: GPUSniffer
+   prints `Try DirectX: 0` in its "Initializing GPU Tech" list, also with `-E 1` ("internal features enabled"), and with
+   `GF.ForceDirectXCompute = 1` in the Debug Database (0 by default; the string sits next to that list in the DLL) After
+   Effects still offers only SOFTWARE.
+4. vkd3d-proton logs `Buffer size ... exceeds maxBufferSize of 0` for the buffers After Effects creates: dzn advertises
+   `VK_KHR_maintenance4` but `dzn_physical_device_get_properties()` never sets `maxBufferSize`, which the specification
+   requires to be at least 2^30. vkd3d-proton logs it as a FIXME and goes on.

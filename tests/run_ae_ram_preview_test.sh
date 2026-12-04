@@ -460,7 +460,7 @@ disown $!
         sleep 4
         for X in $(xdotool search --onlyvisible --class afterfx 2> /dev/null); do
             case "$(xwininfo -id "$X" 2> /dev/null | awk '/Width:/{w=$2} /Height:/{h=$2} END{print w "x" h}')" in
-                430x211|494x200|494x111) xdotool key --window "$X" Return 2> /dev/null ;;
+                430x211|440x230|494x200|494x111) xdotool key --window "$X" Return 2> /dev/null ;;
             esac
         done
         for X in $(xdotool search --onlyvisible --name "System Compatibility Report" 2> /dev/null); do

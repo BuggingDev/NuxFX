@@ -88,7 +88,7 @@ for (var attempt = 0; attempt < 10 && !rendered; attempt++) {
 // Which GPU acceleration the project uses (CUDA is expected with the CUDA bridge).
 var gpu = "unknown";
 try {
-    var gpuNames = ["CUDA", "METAL", "OPENCL", "SOFTWARE", "VULKAN"];
+    var gpuNames = ["CUDA", "DIRECTX", "METAL", "OPENCL", "SOFTWARE", "VULKAN"];
     for (var gi = 0; gi < gpuNames.length; gi++) {
         if (typeof GpuAccelType !== "undefined" && typeof GpuAccelType[gpuNames[gi]] !== "undefined" &&
             app.project.gpuAccelType == GpuAccelType[gpuNames[gi]]) gpu = gpuNames[gi];

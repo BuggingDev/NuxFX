@@ -257,7 +257,9 @@ for l in "$AEGNUX_D3D12_LIBDIR/libcuda.so.1" $(ldconfig -p 2> /dev/null | sed -n
     [ -e "$l" ] && HAVE_CUDA=1 && break
 done
 [ "$CUDA" = 1 ] && [ "$HAVE_CUDA" = 0 ] && CUDA=0
-[ "$HAVE_CUDA" = 0 ] && note "no libcuda found: the CUDA bridge is skipped and AE renders in software (Advanced 3D unavailable)"
+# An AMD or Intel GPU has no CUDA: After Effects then renders in software (Mercury Software Only) and Advanced 3D is
+# unavailable; the rest is the same (tests/run_ae_effects_test.sh and the others pass with AEGNUX_DISABLE_CUDA=1).
+[ "$HAVE_CUDA" = 0 ] && note "no libcuda found (CUDA needs an NVIDIA GPU and its driver; AMD and Intel GPUs have none): the CUDA bridge is skipped, After Effects renders in software and Advanced 3D is unavailable"
 
 # A Wine program with a large working set needs many memory mappings, and some distributions
 # still ship the kernel default of 65530 (a likely cause of crashes when memory use is high).
@@ -315,7 +317,10 @@ fi
 say "  dzn (Mesa)        $MESA_PLAN"
 say "  OpenGL (Mesa)     $([ "$DZN" = 1 ] && echo "$MESA_PLAN (EGL and the d3d12 driver, Mesa 25.2.8)" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
-say "  CUDA bridge       $([ "$CUDA" = 1 ] && echo "nvidia-libs 1.0.2" || echo skipped)"
+if [ "$CUDA" = 1 ]; then CUDA_PLAN="nvidia-libs 1.0.2"
+elif [ "$HAVE_CUDA" = 0 ]; then CUDA_PLAN="skipped: no NVIDIA driver (After Effects renders in software)"
+else CUDA_PLAN="skipped (--no-cuda)"; fi
+say "  CUDA bridge       $CUDA_PLAN"
 say "  Plugins           ${#PLUGIN_DIRS[@]} folder(s)"
 say "  Extensions        ${#EXT_DIRS[@]} folder(s)"
 [ "$DRY" = 1 ] && { say; say "dry run: nothing changed"; exit 0; }

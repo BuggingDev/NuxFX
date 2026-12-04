@@ -241,6 +241,28 @@ aegnux_prefix_pids() {
     done
 }
 
+# The GPUs that Wine shows to Windows programs, one "vendor id<TAB>name" line each (for example
+# "10de<TAB>NVIDIA GeForce RTX 4060 Ti 8GB"): the PCI devices it writes into the prefix registry when it starts
+# with a display. Nothing before that.
+aegnux_wine_gpus() {
+    [ -f "$WINEPREFIX/system.reg" ] || return 0
+    tr -d '\r' < "$WINEPREFIX/system.reg" | awk '
+        /^\[/ { ven = ""; i = index($0, "\\\\Enum\\\\PCI\\\\VEN_"); if (i > 0) ven = tolower(substr($0, i + 17, 4)); next }
+        ven != "" && index($0, "\"DeviceDesc\"=\"") == 1 { name = substr($0, 15); sub(/"$/, "", name); print ven "\t" name; ven = "" }
+    ' | sort -u
+}
+
+# The name of a PCI vendor id as aegnux_wine_gpus prints it.
+aegnux_gpu_vendor_name() {
+    case "$1" in
+        10de) echo NVIDIA ;;
+        1002|1022) echo AMD ;;
+        8086) echo Intel ;;
+        1414) echo Microsoft ;;
+        *) echo "vendor $1" ;;
+    esac
+}
+
 aegnux_env() {
     export PATH="$WINE_BIN_DIR:$PATH"
     export WINEPREFIX

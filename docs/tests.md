@@ -18,7 +18,7 @@ tests/run_ae_ram_preview_cycles_test.sh # RAM preview starts and stops three tim
 tests/run_ae_ram_preview_heavy_test.sh  # a 4K, 120 s comp fills the RAM cache; After Effects stays up, plays at real time, memory is logged (needs ~12 GB free)
 tests/run_pulse_resume_test.sh     # the sound server resumes a stream created corked after its output suspended (no Wine, no After Effects)
 tests/run_ae_text_test.sh          # a new text layer gets a font with letters (Myriad Pro, After Effects' default)
-tests/run_ae_effects_test.sh       # 40 common effects render in CUDA and in software mode
+tests/run_ae_effects_test.sh       # 40 common effects render in a GPU mode (CUDA) and in software mode
 tests/run_ae_plugins_test.sh       # third-party .aex plugins load; their effects apply and render
 tests/run_ae_features_test.sh      # imports of ten formats, an expression, save and open again, Render Queue to AVI, H.264 + AAC and AIFF
 tests/run_push_descriptor_test.sh  # dzn push descriptors reach a compute shader (patch 20)
@@ -140,10 +140,14 @@ scripts/gpu_sniffer_test.sh        # dzn entrypoint audit, then After Effects' G
   the Noto fonts (see `docs/troubleshooting.md`); `ae_prefs.sh` copies Myriad Pro from After Effects'
   own folder. About 1.5 minutes.
 - `run_ae_effects_test.sh` applies 40 common effects (blur, glow, colour, noise, distort, stylize
-  and transform effects), each with one non-default parameter, renders frame 0 of each in CUDA
-  mode and again in software mode, and compares both with a comp without the effect. It passes
-  when every applied effect renders in both modes; the table shows which effects change the
-  picture and how far the two modes differ. About 8 minutes.
+  and transform effects), each with one non-default parameter, renders frame 0 of each in a GPU
+  mode and again in software mode, and compares both with a comp without the effect. The GPU mode
+  is CUDA when After Effects offers it, otherwise the first other GPU mode it offers;
+  `AEGNUX_FX_GPU` (a `GpuAccelType` name such as `CUDA`) chooses one, and the output lists the modes
+  After Effects offers. Without CUDA (an AMD or Intel GPU, or `AEGNUX_DISABLE_CUDA=1`) After Effects
+  26 and 27 offer only software mode here, so both passes run in software and the test checks the
+  effects alone. It passes when every applied effect renders in both modes; the table shows which
+  effects change the picture and how far the two modes differ. About 5 to 8 minutes.
 - `run_ae_plugins_test.sh` is the compatibility check for third-party plugins: it reads
   `app.effects`, keeps every effect whose match name is not Adobe's (`ADBE ...`), applies each one
   to a layer over a test pattern, and renders frame 0. It reports the number of third-party effects
