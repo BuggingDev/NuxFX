@@ -382,3 +382,39 @@ Adobe Sensei propagation module..." stayed. "Generate Fill Layer" of Content-Awa
 5. A trap for test scripts: in the private test display only the first popup menu that was opened showed anything; after
    it the panels did not react to clicks either, so "Generate Fill Layer" looked dead for a long time. Opening the panel with
    `app.executeCommand(app.findMenuCommandId("Content-Aware Fill"))` instead of the Window menu made the click work.
+
+## 16. After Effects 27: three stops at the start (December 2026)
+
+After Effects 27.0 stopped at three places before it showed a usable window. In the order they appeared:
+
+1. No display surface. With the DirectX display and the OpenGL display both off (the settings NuxFX uses for 24 and 26:
+   `DS.DisableDirectXDisplay = true`, `DSEnableOpenGL = false`), After Effects 27 stopped at the start with "Crash in
+   progress. Last logged message was: <36> <ae.blitpipe> <2> no compatible GPU device found, falling back to CPU"; its
+   crash report says "No valid Surface implementation found. DXEnabled:0, glEnabled:0". Version 27 needs one of the two
+   surfaces. With the OpenGL surface on, the interface draws, but the frames of the Composition, Layer and Footage panels
+   stay black (the hardware blit path does not deliver under Wine). `AEDisplay.ForceCompleteHardwareBlitPipeFailure =
+   true` in the Debug Database makes After Effects use its software path for those panels ("Display Acceleration
+   Disabled"), as 26 does with its OpenGL surface off. `scripts/ae_prefs.sh` sets both for 27 and newer;
+   `AEGNUX_GL_DISPLAY=1` keeps the hardware path.
+2. Direct2D. Next came an access violation in `d2d1.dll` while After Effects 27 drew its first window, right after
+   `err:d2d:d2d_cdt_insert_segment Triangle not found.` in the Wine log. When Wine cannot triangulate a path,
+   `ID2D1GeometrySink::Close()` fails and `d2d_path_geometry_free_figures()` frees the figure array but keeps
+   `figure_count`. `ID2D1PathGeometry::Stream()` refuses such a geometry, but geometry groups and transformed geometries
+   stream their sources through `ops->stream`, which skips that test, and `d2d_path_geometry_stream()` reads
+   `figure_count` figures from the null array. `patches-wine/0002-*` resets the count with the figures (the code is the
+   same in Wine's master). The runner is a prebuilt binary, so `scripts/patch_wine_d2d1.sh` makes the equivalent change
+   in its `d2d1.dll`: both loops of `d2d_path_geometry_stream()` test the figure array instead of the count before their
+   first pass (`cmpq $0x0,0x138(%rcx)` becomes `cmpq $0x0,0x128(%rcx)`; a geometry has an array whenever it has figures).
+   It finds the two places by their bytes, the same in the builds 11.12, 11.17 and 11.23, and leaves a build with other
+   code alone.
+3. The C runtime. About ten seconds after the start, right after the plugins are loaded (the last log line is
+   `<OCIOWrapper> <5> OpenColorIO Library VersionHex`), After Effects 27 died with an access violation, a read of address
+   0, in Wine's builtin `ucrtbase.dll` on a thread pool thread (the minidump in the Sentry database of the prefix,
+   `AppData/Local/Temp/Adobe/After Effects/27.0/SentryIO-db`, has the exception and the module list). With Microsoft's
+   `ucrtbase.dll` it runs. That file has to be in `system32`: `AfterFX.exe` imports the C runtime only through the
+   `api-ms-win-crt-*` API sets, and Wine's loader builds the path of an API set's target from the system directory
+   (`find_apiset_dll()` in `dlls/ntdll/loader.c`). With Microsoft's file next to `AfterFX.exe` and an override, the
+   minidump of the crash still listed `C:\windows\system32\ucrtbase.dll`, Wine's own. `install.sh` (step "C runtime of
+   After Effects 2027") copies the file of the Windows installation into the prefix's `system32` and sets
+   `ucrtbase=native,builtin` for `AfterFX.exe` only, so Wine's own programs keep Wine's copy; `wineboot -u` leaves a DLL
+   that is not Wine's in place (`create_fake_dll()` in `dlls/setupapi/fakedll.c`).

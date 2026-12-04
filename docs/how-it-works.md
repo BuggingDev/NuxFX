@@ -2,7 +2,7 @@
 
 ```mermaid
 flowchart LR
-    AE["After Effects 2024<br/>AfterFX.exe"] --> WINE["Wine<br/>(TkG staging 11.12)"]
+    AE["After Effects 2024, 2026, 2027<br/>AfterFX.exe"] --> WINE["Wine<br/>(newest TkG staging build)"]
     WINE -- "window system" --> DISPLAY["X11 / XWayland"]
     WINE -- "Direct3D 11" --> DXVK["DXVK 3.0.1"]
     WINE -- "Direct3D 12" --> VKD3D["vkd3d-proton 3.0.1"]
@@ -18,8 +18,10 @@ flowchart LR
     NVCUDA --> LIBCUDA["libcuda"] --> GPU
 ```
 
-- **Wine** (TkG staging 11.12, a prebuilt runner by Kron4ek, checked by SHA-256) runs
-  `AfterFX.exe`. The Wine prefix gets DXVK 3.0.1 for Direct3D 11, vkd3d-proton 3.0.1 for
+- **Wine** (the newest TkG staging build, a prebuilt runner by Kron4ek that `install.sh` looks up on
+  GitHub every time it runs and checks against the SHA-256 GitHub publishes for it; `AEGNUX_WINE_VERSION`
+  pins one) runs `AfterFX.exe`. `scripts/patch_wine_d2d1.sh` puts two fixes into its Direct2D
+  (`patches-wine/`). The Wine prefix gets DXVK 3.0.1 for Direct3D 11, vkd3d-proton 3.0.1 for
   Direct3D 12, nvidia-libs 1.0.2 (`nvcuda.dll`) for CUDA, the Visual C++ runtime and Adobe's own
   `d3dcompiler_47.dll`.
 - **Display.** Wine's X11 driver, which is XWayland on a Wayland desktop ([wayland.md](wayland.md)).

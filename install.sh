@@ -5,6 +5,8 @@
 # extension folders, install folder), shows the plan, then installs without further input:
 # system packages, Wine runner, dzn (Direct3D 12 route), Wine prefix, DXVK, vkd3d-proton, the CUDA
 # bridge, After Effects and your plugins. Safe to run again: finished parts are skipped.
+# The Wine runner is the newest Wine TkG staging build, looked up on GitHub every time, so running the installer
+# again updates it. AEGNUX_WINE_VERSION=11.23 ./install.sh pins a version.
 #
 #   ./install.sh [options]
 #     -y, --yes            take every default (needs an After Effects folder it can find,
@@ -43,7 +45,7 @@ while [ $# -gt 0 ]; do
         --build-from-source) PREBUILT=0 ;;
         --force) FORCE=1 ;;
         --dry-run) DRY=1 ;;
-        -h|--help) sed -n '5,25p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '5,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -53,10 +55,8 @@ done
 
 . "$HERE/scripts/common.sh"
 
-# Pinned downloads. The hashes are those of the releases everything was tested with.
-# Wine TkG staging: 11.12 for After Effects 24.6; After Effects 26 and newer get 11.17 (set below, once the version is known)
-WINE_VER=11.12
-WINE_SHA=5cf2bcee41ae2c926c8fade6297d5c0c3e9cbe1d1f0a77d69197d739af805e59
+# Pinned downloads. The hashes are those of the releases everything was tested with. The Wine runner is not pinned: it
+# is the newest Wine TkG staging build (see "Wine runner version" below, and AEGNUX_WINE_TESTED in scripts/common.sh).
 # Microsoft's Visual C++ 14.44 redistributable (the address holds the file's SHA-256): After Effects 26 and newer get the
 # vcruntime140_1.dll of it (AEGNUX_VCRUNTIME140_1_SHA in scripts/common.sh), see the step "C++ exception handling".
 VCR_URL="https://download.visualstudio.microsoft.com/download/pr/990c720a-46ce-4dc7-87b9-c2eb615d34b9/CC0FF0EB1DC3F5188AE6300FAEF32BF5BEEBA4BDD6E8E445A9184072096B713B/VC_redist.x64.exe"
@@ -185,24 +185,19 @@ else
     while [ -z "$AE_SRC" ] || [ ! -f "$AE_SRC/AfterFX.exe" ]; do
         [ "$YES" = 1 ] && die "no After Effects found; pass --ae-dir DIR"
         say "  Choose the After Effects \"Support Files\" folder (it contains AfterFX.exe)."
-        say "  On Windows: C:\\Program Files\\Adobe\\Adobe After Effects 2024\\Support Files"
+        say "  On Windows: C:\\Program Files\\Adobe\\Adobe After Effects 2027\\Support Files"
         AE_SRC=$(fix_ae_path "$(ask_dir "  Folder" "")")
     done
 fi
 [ -f "$AE_SRC/AfterFX.exe" ] || die "AfterFX.exe not found in: $AE_SRC"
 AE_V=$(ae_version_of "$AE_SRC")
 good "After Effects folder: $AE_SRC (version ${AE_V:-unknown})"
-case "$AE_V" in 24.6*|26.5*) ;; *) note "only 24.6.x and 26.5.x were tested; other versions may not start" ;; esac
+case "$AE_V" in 24.6*|26.5*|27.0*) ;; *) note "only 24.6.x, 26.5.x and 27.0.x were tested; other versions may not start" ;; esac
 
 # After Effects 26 and newer start some programs and a browser (CEF) from "Adobe Desktop Common" (a folder of the Windows
 # installation, not of After Effects). It sits under the Windows root of the After Effects folder.
 AE_MAJOR=${AE_V%%.*}
 case "$AE_MAJOR" in ''|*[!0-9]*) AE_MAJOR=0 ;; esac
-if [ "$AE_MAJOR" -ge 26 ]; then
-    WINE_VER=11.17
-    WINE_SHA=d5270a1e2737311c84f0820276523764d993fc04322729da768efc84c971e2d7
-fi
-WINE_URL="https://github.com/Kron4ek/Wine-Builds/releases/download/$WINE_VER/wine-$WINE_VER-staging-tkg-amd64-wow64.tar.xz"
 ADC_REL="Program Files/Common Files/Adobe/Adobe Desktop Common"
 ADC_DST="$WINEPREFIX/drive_c/$ADC_REL"
 ADC_SRC=""
@@ -270,6 +265,34 @@ MAPS=$(cat /proc/sys/vm/max_map_count 2> /dev/null || echo 0)
 RAISE_MAPS=0
 if [ "$PACKAGES" = 1 ] && [ "$MAPS" -lt 1048576 ] 2> /dev/null; then RAISE_MAPS=1; fi
 
+# ---------- Wine runner version ----------
+
+# resolve_wine: sets WINE_VER, WINE_SHA (the SHA-256 GitHub publishes for the package), WINE_URL and WINE_HOW. The newest
+# Wine TkG staging build of Kron4ek/Wine-Builds, or the version AEGNUX_WINE_VERSION pins; the tested version
+# (AEGNUX_WINE_TESTED) when GitHub cannot be asked. WINE_LOOKED_UP=0 then, and the runner step asks again (curl and
+# python3 may only be there after the system packages).
+resolve_wine() {
+    local rel=""
+    if [ -n "${AEGNUX_WINE_VERSION:-}" ]; then
+        rel=$(aegnux_wine_release "$AEGNUX_WINE_VERSION") && WINE_HOW="pinned by AEGNUX_WINE_VERSION"
+    else
+        rel=$(aegnux_wine_release) && WINE_HOW="the newest Wine TkG staging build"
+    fi
+    if [ -n "$rel" ]; then
+        read -r WINE_VER WINE_SHA WINE_URL <<< "$rel"
+        WINE_LOOKED_UP=1
+    elif [ -n "${AEGNUX_WINE_VERSION:-}" ] && [ "$AEGNUX_WINE_VERSION" != "$AEGNUX_WINE_TESTED" ]; then
+        die "Wine $AEGNUX_WINE_VERSION (AEGNUX_WINE_VERSION): GitHub could not be asked, or github.com/Kron4ek/Wine-Builds has no wine-$AEGNUX_WINE_VERSION-staging-tkg-amd64-wow64.tar.xz with a published SHA-256"
+    else
+        WINE_VER=$AEGNUX_WINE_TESTED
+        WINE_SHA=$AEGNUX_WINE_TESTED_SHA
+        WINE_URL="https://github.com/Kron4ek/Wine-Builds/releases/download/$WINE_VER/wine-$WINE_VER-staging-tkg-amd64-wow64.tar.xz"
+        WINE_HOW="the tested version: GitHub could not be asked for the newest build"
+        WINE_LOOKED_UP=0
+    fi
+}
+resolve_wine
+
 # ---------- plan ----------
 
 head1 "Plan"
@@ -281,7 +304,7 @@ if [ "$AE_MAJOR" -ge 26 ]; then
 fi
 say "  System packages   $([ "$PACKAGES" = 1 ] && echo yes || echo skipped)"
 say "  Memory mappings   $([ "$RAISE_MAPS" = 1 ] && echo "vm.max_map_count $MAPS, raised to 1048576 (sudo, /etc/sysctl.d/99-nuxfx.conf)" || echo "vm.max_map_count $MAPS, left alone")"
-say "  Wine runner       $WINE_VER (Wine TkG staging, checked by SHA-256)"
+say "  Wine runner       $WINE_VER ($WINE_HOW, checked by SHA-256)"
 if [ "$DZN" = 1 ] && [ "$PREBUILT" = 1 ]; then
     MESA_PLAN="prebuilt package of this project (SHA-256 checked); built from source when none fits"
 elif [ "$DZN" = 1 ]; then
@@ -480,30 +503,37 @@ fi
 if [ "$NEED_BUILD" = 1 ]; then ensure_meson; fi
 
 step "Wine runner"
+[ "$WINE_LOOKED_UP" = 1 ] || resolve_wine
 RUNNER_V=""
+RUNNER_UPDATED=0
 [ -x "$WINE_BIN_DIR/wine" ] && RUNNER_V=$("$WINE_BIN_DIR/wine" --version 2> /dev/null)
 case "$RUNNER_V" in "wine-$WINE_VER."*|"wine-$WINE_VER "*) RUNNER_OK=1 ;; *) RUNNER_OK=0 ;; esac
 if [ -n "$RUNNER_V" ] && [ "$RUNNER_OK" = 0 ] && [ "$WINE_BIN_DIR" != "$AEGNUX_HOME/runner/bin" ]; then
-    note "the runner in $WINE_BIN_DIR is $RUNNER_V; $WINE_VER is the tested one (kept)"
+    note "the runner in $WINE_BIN_DIR (WINE_BIN_DIR) is $RUNNER_V and is kept; $WINE_HOW is $WINE_VER"
 elif [ "$RUNNER_OK" = 1 ] && [ "$FORCE" = 0 ]; then
-    good "found: $RUNNER_V"
+    good "found: $RUNNER_V ($WINE_HOW)"
 else
+    # the new package is downloaded before the old runner goes, so a failed download leaves a working runner
+    fetch "$WINE_URL" "$DL/wine-$WINE_VER.tar.xz" "$WINE_SHA"
     if [ -n "$RUNNER_V" ]; then
         note "replacing the runner ($RUNNER_V) by $WINE_VER"
         rm -rf "$AEGNUX_HOME/runner"
+        RUNNER_UPDATED=1
     fi
-    fetch "$WINE_URL" "$DL/wine-$WINE_VER.tar.xz" "$WINE_SHA"
     mkdir -p "$AEGNUX_HOME/runner"
     run "unpacking the runner" tar -xJf "$DL/wine-$WINE_VER.tar.xz" -C "$AEGNUX_HOME/runner" --strip-components=1
     [ -x "$WINE_BIN_DIR/wine" ] || die "the runner has no bin/wine in $WINE_BIN_DIR"
+    # the packages of earlier runners are not used again
+    for f in "$DL"/wine-*.tar.xz; do [ "$f" = "$DL/wine-$WINE_VER.tar.xz" ] || rm -f "$f"; done
 fi
-# Wine's Direct2D answers EndDraw() on a command list target with E_NOTIMPL, which After Effects 26 shows as a box
-# "Direct2D Drawbot error" (patches-wine/, scripts/patch_wine_d2d1.sh makes the change in the pinned runner build).
-# After Effects 24 is left as it was tested: its runner is not changed.
-if [ "$AE_MAJOR" -ge 26 ]; then
-    D2D_OUT=$("$HERE/scripts/patch_wine_d2d1.sh" 2>&1); D2D_RC=$?
-    if [ "$D2D_RC" = 0 ]; then good "$D2D_OUT"; else note "$D2D_OUT"; fi
-fi
+# Two fixes in Wine's Direct2D (scripts/patch_wine_d2d1.sh, patches-wine/): EndDraw() on a command list target, which
+# After Effects 26 and newer show as "Direct2D Drawbot error" boxes, and a null read when a path geometry whose Close()
+# failed is streamed, which stops After Effects 27 before its first window. They are found by the code they change, so
+# they also go into newer runner builds; a line says so when one is not found.
+D2D_OUT=$("$HERE/scripts/patch_wine_d2d1.sh" 2>&1)
+while IFS= read -r l; do
+    case "$l" in *"not found"*|*"not fixed"*|"") note "$l" ;; *) good "$l" ;; esac
+done <<< "$D2D_OUT"
 # vkd3d-proton's installer and winetricks ask which Wine to use when "wine" and "wine64"
 # resolve to different folders (a distribution's own wine64 is enough to trigger it).
 [ -e "$WINE_BIN_DIR/wine64" ] || ln -s wine "$WINE_BIN_DIR/wine64"
@@ -593,6 +623,12 @@ prefix_complete() {
 step "Wine prefix"
 if prefix_complete && [ "$FORCE" = 0 ]; then
     good "found: $WINEPREFIX"
+    # A new runner updates the prefix at its first start anyway; done here, the first start of After Effects does not
+    # wait for it. The update does not touch DLLs that are not Wine's (DXVK, vkd3d-proton, the CUDA bridge).
+    if [ "$RUNNER_UPDATED" = 1 ]; then
+        run "updating the prefix for Wine $WINE_VER" wineboot -u
+        settle
+    fi
 else
     if [ -n "$(ls -A "$WINEPREFIX" 2> /dev/null)" ] && ! prefix_complete; then
         UNFINISHED="$WINEPREFIX.unfinished-$(date +%Y%m%d_%H%M%S)"
@@ -738,6 +774,35 @@ elif [ "$(sha256sum "$AE_DIR/vcruntime140_1.dll" 2> /dev/null | cut -c1-64)" = "
 else
     fetch "$VCR_URL" "$DL/vc_redist.x64.exe" "$VCR_SHA"
     run "unpacking vcruntime140_1.dll" extract_vcruntime140_1
+fi
+
+step "C runtime of After Effects 2027"
+# About ten seconds after the start (right after the plugins are loaded; the last line of its log is "<OCIOWrapper> ...
+# OpenColorIO Library VersionHex") After Effects 27 dies with an access violation in Wine's builtin ucrtbase.dll, on a
+# thread pool thread. With Microsoft's ucrtbase.dll of the Windows installation it runs. The file goes to the prefix's
+# system32: After Effects imports the C runtime through the api-ms-win-crt-* API sets, and Wine's loader takes the target
+# of an API set from system32 only (find_apiset_dll() in ntdll), so a copy next to AfterFX.exe is never loaded. The
+# override is set for AfterFX.exe only, so Wine's own programs keep Wine's ucrtbase.dll; wineboot -u (after a runner
+# update) does not replace a file that is not one of Wine's.
+UCRT_DST="$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"
+if [ "$AE_MAJOR" -lt 27 ]; then
+    good "not needed for this After Effects version"
+else
+    if [ -z "${WIN_ROOT:-}" ]; then
+        mapfile -t _DRIVES < <(windows_drives)
+        for d in "${_DRIVES[@]}"; do
+            if [ -f "$d/Windows/System32/ucrtbase.dll" ]; then WIN_ROOT=$d; break; fi
+        done
+    fi
+    UCRT_SRC="${WIN_ROOT:-}/Windows/System32/ucrtbase.dll"
+    if [ -f "$UCRT_DST" ] && ! grep -aq "Wine builtin DLL" "$UCRT_DST" && [ "$FORCE" = 0 ]; then
+        good "found: $UCRT_DST"
+    elif [ -f "$UCRT_SRC" ]; then
+        run "copying ucrtbase.dll of the Windows installation to the prefix" install -m 644 "$UCRT_SRC" "$UCRT_DST"
+    else
+        note "After Effects 2027 needs the ucrtbase.dll of your Windows installation (Windows/System32); run again with --windows DIR"
+    fi
+    run "loading it for AfterFX.exe" wine reg add 'HKCU\Software\Wine\AppDefaults\AfterFX.exe\DllOverrides' /v ucrtbase /d "native,builtin" /f
 fi
 
 step "Plugins and extensions"

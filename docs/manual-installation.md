@@ -186,15 +186,24 @@ Effects without `aegnux_env`, export the variable yourself.
 
 ## 4. Wine runner
 
-The runner is **Wine TkG (staging) 11.12**, a prebuilt wow64 build by Kron4ek:
+The runner is the newest **Wine TkG (staging)** build of [Kron4ek/Wine-Builds](https://github.com/Kron4ek/Wine-Builds)
+(amd64-wow64), which `install.sh` looks up on GitHub every time it runs. `aegnux_wine_release` in
+`scripts/common.sh` prints its version, the SHA-256 that GitHub publishes for the file and its address
+(`aegnux_wine_release 11.23` the same for a fixed version):
 
 ```sh
+cd ~/NuxFX && . scripts/common.sh
+read -r V SHA URL <<< "$(aegnux_wine_release)"      # for example: 11.23 ff46fd9d...07ab8 https://...
 mkdir -p ~/.local/share/aegnux/runner && cd ~/.local/share/aegnux
-curl -LO https://github.com/Kron4ek/Wine-Builds/releases/download/11.12/wine-11.12-staging-tkg-amd64-wow64.tar.xz
-echo "5cf2bcee41ae2c926c8fade6297d5c0c3e9cbe1d1f0a77d69197d739af805e59  wine-11.12-staging-tkg-amd64-wow64.tar.xz" | sha256sum -c -
-tar -xJf wine-11.12-staging-tkg-amd64-wow64.tar.xz -C runner --strip-components=1
+curl -L -o "wine-$V.tar.xz" "$URL"
+echo "$SHA  wine-$V.tar.xz" | sha256sum -c -
+tar -xJf "wine-$V.tar.xz" -C runner --strip-components=1
 ln -s wine runner/bin/wine64
+~/NuxFX/scripts/patch_wine_d2d1.sh     # two fixes in Wine's Direct2D, see patches-wine/
 ```
+
+`patch_wine_d2d1.sh` finds both fixes by the code they change (the same in the builds 11.12 to 11.23) and
+says so when a build differs.
 
 `$AEGNUX_HOME/runner/bin` must contain `wine` and `wineserver`; set `WINE_BIN_DIR` if you put the
 runner elsewhere. (`wine64` next to `wine` keeps the vkd3d-proton and winetricks scripts from
@@ -266,15 +275,42 @@ The installer links the DLLs from that folder into the prefix, so keep the folde
 
 ## 8. After Effects
 
-Copy the contents of the `Support Files` folder of your After Effects 2024 (24.6.2) installation
-to `$AEGNUX_HOME/AE`. The folder must contain `AfterFX.exe`, `AMT/` and `Required/`. Use a copy
-you are licensed to use. On Windows the folder is
-`C:\Program Files\Adobe\Adobe After Effects 2024\Support Files`.
+Copy the contents of the `Support Files` folder of your After Effects installation (2024 24.6.2,
+2026 26.5 or 2027 27.0) to `$AEGNUX_HOME/AE`. The folder must contain `AfterFX.exe`, `AMT/` and
+`Required/`. Use a copy you are licensed to use. On Windows the folder is
+`C:\Program Files\Adobe\Adobe After Effects 2027\Support Files`.
 
 ```sh
 mkdir -p "$HOME/.local/share/aegnux/AE"
 cp -r "/path/to/Support Files/." "$HOME/.local/share/aegnux/AE/"
 ```
+
+After Effects 2026 and 2027 also need these files from the same Windows installation (the installer
+does this for you):
+
+```sh
+WIN=/path/to/Windows            # the folder that holds "Program Files"
+# 1. Adobe Desktop Common, which starts some programs and the CEF browser
+mkdir -p "$WINEPREFIX/drive_c/Program Files/Common Files/Adobe/Adobe Desktop Common"
+cp -r "$WIN/Program Files/Common Files/Adobe/Adobe Desktop Common/." \
+      "$WINEPREFIX/drive_c/Program Files/Common Files/Adobe/Adobe Desktop Common/"
+# 2. Roto Brush's machine learning models (the folder 27.0 for After Effects 2027, about 885 MB; 26.5 for 2026, 700 MB)
+mkdir -p "$WINEPREFIX/drive_c/Program Files/Common Files/Adobe/After Effects/27.0"
+cp -r "$WIN/Program Files/Common Files/Adobe/After Effects/27.0/." \
+      "$WINEPREFIX/drive_c/Program Files/Common Files/Adobe/After Effects/27.0/"
+# 3. Microsoft's vcruntime140_1.dll of Visual C++ 14.44 next to AfterFX.exe (the step "C++ exception handling" of install.sh)
+# 4. After Effects 27 only: Microsoft's ucrtbase.dll in the prefix's system32, loaded for AfterFX.exe only
+cp "$WIN/Windows/System32/ucrtbase.dll" "$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"
+wine reg add 'HKCU\Software\Wine\AppDefaults\AfterFX.exe\DllOverrides' /v ucrtbase /d "native,builtin" /f
+```
+
+The `ucrtbase.dll` goes to `system32`, not next to `AfterFX.exe`: After Effects imports the C runtime through the
+`api-ms-win-crt-*` API sets, and Wine loads their target from `system32` only. Wine's own programs keep Wine's copy
+(the override is for `AfterFX.exe`), and `wineboot -u` leaves the file alone.
+
+Third-party `.aex` plugins go to
+`$WINEPREFIX/drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore`; `tests/run_ae_plugins_test.sh`
+checks that After Effects loads them.
 
 ## 9. Check and start
 

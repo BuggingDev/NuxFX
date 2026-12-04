@@ -19,6 +19,7 @@ tests/run_ae_ram_preview_heavy_test.sh  # a 4K, 120 s comp fills the RAM cache; 
 tests/run_pulse_resume_test.sh     # the sound server resumes a stream created corked after its output suspended (no Wine, no After Effects)
 tests/run_ae_text_test.sh          # a new text layer gets a font with letters (Myriad Pro, After Effects' default)
 tests/run_ae_effects_test.sh       # 40 common effects render in CUDA and in software mode
+tests/run_ae_plugins_test.sh       # third-party .aex plugins load; their effects apply and render
 tests/run_ae_features_test.sh      # imports of ten formats, an expression, save and open again, Render Queue to AVI, H.264 + AAC and AIFF
 tests/run_push_descriptor_test.sh  # dzn push descriptors reach a compute shader (patch 20)
 tests/run_push_constants_test.sh   # 16 dispatches of one command buffer each read the push constants set before them (patch 27)
@@ -143,6 +144,15 @@ scripts/gpu_sniffer_test.sh        # dzn entrypoint audit, then After Effects' G
   mode and again in software mode, and compares both with a comp without the effect. It passes
   when every applied effect renders in both modes; the table shows which effects change the
   picture and how far the two modes differ. About 8 minutes.
+- `run_ae_plugins_test.sh` is the compatibility check for third-party plugins: it reads
+  `app.effects`, keeps every effect whose match name is not Adobe's (`ADBE ...`), applies each one
+  to a layer over a test pattern, and renders frame 0. It reports the number of third-party effects
+  After Effects listed, the plugin families, and the status of every tried effect. It also watches
+  the windows: After Effects' box "The following plugins have failed to load" fails the test. With
+  `AEGNUX_TEST_PLUGIN_DIR=/path/to/aex/folder` and `AEGNUX_TEST_PLUGIN_INSTALL=1` it copies the
+  plugins into the prefix first; without them it uses the prefix's MediaCore folder.
+  `AEGNUX_TEST_PLUGIN_LIMIT` (default 20) and `AEGNUX_TEST_PLUGIN_FILTER` narrow the run. It skips
+  when there is no `.aex` file. About 4 minutes.
 - `run_ae_features_test.sh` does what a user does: it imports files made with ffmpeg (H.264 with AAC, HEVC, ProRes, PNG,
   JPEG, TIFF, PSD, EXR, WAV, MP3), evaluates an expression, saves the project and opens it again, and renders a comp through
   the Render Queue into Lossless AVI, H.264 MP4 with AAC, AIFF and a TIFF sequence. The files

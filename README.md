@@ -3,23 +3,24 @@
 [![Release](https://img.shields.io/github/v/release/BuggingDev/NuxFX)](https://github.com/BuggingDev/NuxFX/releases/latest)
 [![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 ![Linux x86-64](https://img.shields.io/badge/platform-Linux%20x86--64-informational)
-![After Effects 2024 (24.6.2) and 2026 (26.5)](https://img.shields.io/badge/After%20Effects-2024%20(24.6.2)%20%2B%202026%20(26.5)-9999FF)
+![After Effects 2024 (24.6.2), 2026 (26.5) and 2027 (27.0)](https://img.shields.io/badge/After%20Effects-2024%20(24.6.2)%20%2B%202026%20(26.5)%20%2B%202027%20(27.0)-9999FF)
 ![X11 and Wayland](https://img.shields.io/badge/display-X11%20%2B%20Wayland-success)
 
-**NuxFX runs Adobe After Effects 2024 (24.6.2) and 2026 (26.5) on Linux**, on X11 and Wayland. It sets up
-Wine, DXVK, vkd3d-proton and a CUDA bridge for you. The Composition panel, CUDA acceleration and the
-Advanced 3D renderer work, in 2026 also Roto Brush and Content-Aware Fill, and Adobe's files stay
-unmodified. One command installs it on Ubuntu, Debian, Fedora, Arch Linux and openSUSE.
+**NuxFX runs Adobe After Effects 2024 (24.6.2), 2026 (26.5) and 2027 (27.0) on Linux**, on X11 and
+Wayland. It sets up Wine, DXVK, vkd3d-proton and a CUDA bridge for you. The Composition panel, CUDA
+acceleration and the Advanced 3D renderer work, in 2026 also Roto Brush and Content-Aware Fill, and
+third-party `.aex` plugins load from Adobe's shared MediaCore folder. Adobe's files stay unmodified.
+One command installs it on Ubuntu, Debian, Fedora, Arch Linux and openSUSE.
 
 NuxFX is based on [AEGNUX](https://github.com/relativemodder/aegnux), which is inspired by
 [AeNux](https://github.com/cutefishaep/AeNux). It contains no Adobe software and does not touch
-Adobe's licensing: bring your own licensed copy of After Effects 2024 or 2026.
+Adobe's licensing: bring your own licensed copy of After Effects 2024, 2026 or 2027.
 
 > **Special thanks:** [@VulpesNoct1s](https://github.com/VulpesNoct1s) (Yakup ÜNAL).
 
-![Adobe After Effects 2026 on Linux: an Advanced 3D composition with extruded text, two point lights and an Environment light with shadows; fastfetch and the Wine version in the terminal](docs/screenshots/after-effects-2026-advanced-3d.png)
+![Adobe After Effects 2027 on Linux: an Advanced 3D composition with extruded text, two point lights and an Environment light with shadows; fastfetch, the Wine version and the AfterFX.exe process in the terminal](docs/screenshots/after-effects-2027-advanced-3d.png)
 
-*After Effects 2026 (26.5): the Advanced 3D renderer, 1920x1080, with the terminal of the same session.*
+*After Effects 2027 (27.0): the Advanced 3D renderer, 1920x1080, with the terminal of the same session (Wine 11.23).*
 
 ## Quick start
 
@@ -34,9 +35,10 @@ You need:
 
 - x86-64 Linux with `sudo`, about 10 GB of free disk space and internet access
 - a current NVIDIA driver (CUDA and Advanced 3D need an NVIDIA GPU)
-- the `Support Files` folder of your own After Effects 2024 or 2026 installation (on Windows:
-  `C:\Program Files\Adobe\Adobe After Effects 2024\Support Files`; for 2026 also the Windows folder
-  with `--windows`, see [After Effects 2026](#after-effects-2026-265))
+- the `Support Files` folder of your own After Effects 2024, 2026 or 2027 installation (on Windows:
+  `C:\Program Files\Adobe\Adobe After Effects 2027\Support Files`; for 2026 and 2027 also the Windows
+  folder with `--windows`, see [After Effects 2026](#after-effects-2026-265) and
+  [After Effects 2027](#after-effects-2027-270))
 
 The installer shows its plan and asks once. Downloads are checked by SHA-256, and finished parts are
 skipped when you run it again. Options: `./install.sh --help`. Update: `git pull`, then
@@ -63,13 +65,54 @@ Verified on Ubuntu 24.04, Debian 13, Fedora 44, Arch Linux and openSUSE Tumblewe
 staging 11.12, DXVK 3.0.1, vkd3d-proton 3.0.1 and Mesa 25.2.8. What was tested, and how:
 [docs/tests.md](docs/tests.md).
 
+The Wine runner is the newest Wine TkG staging build of [Kron4ek/Wine-Builds](https://github.com/Kron4ek/Wine-Builds):
+`install.sh` looks it up on GitHub every time it runs and checks the download against the SHA-256 that GitHub publishes
+for it, so running `./install.sh` again moves an install to a newer build (and updates its Wine prefix). Two fixes in
+Wine's Direct2D that After Effects needs are patched into each build ([patches-wine](patches-wine),
+`scripts/patch_wine_d2d1.sh`); they are found by the code they change, and `install.sh` and `scripts/doctor.sh` say so
+when a future build differs. `AEGNUX_WINE_VERSION=11.23 ./install.sh` keeps a fixed version. After Effects 2024 was
+verified with 11.12 and has not run on a newer build yet; `AEGNUX_WINE_VERSION=11.12 ./install.sh` keeps that build.
+
+### After Effects 2027 (27.0)
+
+The installer takes the files of After Effects 2027 like those of 2026: with `--windows`, Adobe Desktop Common and the
+machine learning models of Roto Brush (`Common Files/Adobe/After Effects/27.0`, 885 MB), and Microsoft's
+`vcruntime140_1.dll` next to AfterFX.exe. Under Wine, version 27 stopped at three places before its window was usable,
+and `./install.sh` handles all three ([technical note](docs/technical-note.md#16-after-effects-27-three-stops-at-the-start-december-2026)):
+
+- **Display surface.** With both its DirectX and its OpenGL display off, as NuxFX runs 2024 and 2026, After Effects 27
+  finds no display surface and stops at the start. `scripts/ae_prefs.sh` keeps its OpenGL surface on and sends the frames
+  of the Composition, Layer and Footage panels through After Effects' software path ("Display Acceleration Disabled", as
+  in 2026); the hardware path shows black frames under Wine.
+- **Direct2D.** Wine's `d2d1.dll` reads a null pointer while After Effects 27 draws its first window (a path whose
+  triangulation failed is streamed through a geometry group). `scripts/patch_wine_d2d1.sh` fixes it in the runner; the
+  source patch is [`patches-wine/0002`](patches-wine/0002-d2d1-reset-the-figure-count-with-the-figures.patch).
+- **C runtime.** About ten seconds after the start, After Effects 27 dies in Wine's builtin `ucrtbase.dll`. The installer
+  copies Microsoft's `ucrtbase.dll` of the Windows installation into the prefix's `system32` and loads it for
+  `AfterFX.exe` only.
+
+Tested on Arch Linux (the Direct3D 12 route) with After Effects 27.0, Wine 11.23, DXVK 3.0.1, vkd3d-proton 3.0.1 and Mesa
+25.2.8, on an install that `./install.sh` made from scratch:
+
+| Feature | Status |
+|---|---|
+| Composition panel (software display path) and CUDA | Works (`tests/run_ae_viewer_test.sh`) |
+| Advanced 3D: camera, point lights, an Environment light with shadows, extruded text, 1920x1080 | Works (the screenshot at the top) |
+| 40 common effects, in CUDA and in software mode | Work (`tests/run_ae_effects_test.sh`) |
+| Text layers in After Effects' default font (Myriad Pro) | Work (`tests/run_ae_text_test.sh`) |
+| Import (H.264, HEVC, ProRes, PNG, JPEG, TIFF, EXR, PSD, WAV, MP3), expressions, saving and reopening, export to H.264 (MP4 with AAC), AVI, AIFF and a TIFF sequence | Work (`tests/run_ae_features_test.sh`) |
+| Startup scripts (ExtendScript, `app.scheduleTask`), which the tests drive After Effects with | Work |
+| Third-party `.aex` effects in the MediaCore folder | Load (164 non-Adobe effects listed); 19 of the first 20 applied and rendered: Cryptomatte, EXtractoR, IDentifier and Cycore's CC effects (`tests/run_ae_plugins_test.sh`; the 20th, Cineware, applies only to Cinema 4D layers) |
+| Roto Brush, Content-Aware Fill, RAM preview, Wayland | Not tested with 2027 yet |
+
 ### After Effects 2026 (26.5)
 
-The installer also takes the files of After Effects 2026 (Wine TkG staging 11.17; `./install.sh --help` shows
+The installer also takes the files of After Effects 2026 (`./install.sh --help` shows
 `--windows`, the Windows folder that also holds Adobe Desktop Common and the machine learning models of Roto Brush,
 `Common Files/Adobe/After Effects/26.5`, 700 MB). It puts the `vcruntime140_1.dll` of Microsoft's Visual C++ 14.44
 redistributable (a pinned download, checked against its SHA-256) next to AfterFX.exe: with Wine's own copy the Photoshop
-engine of After Effects 26 fails. Tested on Arch Linux with Wine 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 and Mesa 25.2.8:
+engine of After Effects 26 fails. Tested on Arch Linux with Wine 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 and Mesa 25.2.8
+(an install moved to Wine 11.23 by `./install.sh` passes the Composition panel test too):
 
 | Feature | Status |
 |---|---|
@@ -95,8 +138,14 @@ engine of After Effects 26 fails. Tested on Arch Linux with Wine 11.17, DXVK 3.0
 
 ## Screenshots
 
-After Effects 2026 (26.5) is at the top of this page and in the section above. After Effects 2024 under
-Wine on an X11 desktop (Openbox on a private X server) and in a KDE Plasma Wayland session:
+After Effects 2027 (27.0) is at the top of this page. After Effects 2026 (26.5) with the same kind of Advanced 3D scene
+(Roto Brush and Content-Aware Fill are in the section above):
+
+![Adobe After Effects 2026 on Linux: an Advanced 3D composition with extruded text, two point lights and an Environment light with shadows; fastfetch and the Wine version in the terminal](docs/screenshots/after-effects-2026-advanced-3d.png)
+
+*After Effects 2026 (26.5): the Advanced 3D renderer, 1920x1080, with the terminal of the same session.*
+
+After Effects 2024 under Wine on an X11 desktop (Openbox on a private X server) and in a KDE Plasma Wayland session:
 
 ![Adobe After Effects 2024 on Linux: an Advanced 3D composition with extruded text, two point lights and an Environment light with shadows; fastfetch and the Wine version in the terminal](docs/screenshots/after-effects-advanced-3d.png)
 
@@ -115,9 +164,10 @@ noise and a blur. Konsole shows `echo $XDG_SESSION_TYPE` (wayland) and fastfetch
 
 ### Does Adobe After Effects run on Linux?
 
-Yes, with NuxFX. It runs After Effects 2024 (24.6.2) and 2026 (26.5) through Wine. The Composition
-panel, CUDA acceleration, the Advanced 3D renderer, RAM preview and 40 tested effects work, and in
-2026 Roto Brush and Content-Aware Fill. The Cinema 4D renderer does not.
+Yes, with NuxFX. It runs After Effects 2024 (24.6.2), 2026 (26.5) and 2027 (27.0) through Wine. The
+Composition panel, CUDA acceleration, the Advanced 3D renderer, RAM preview and 40 tested effects
+work, in 2026 Roto Brush and Content-Aware Fill, and third-party `.aex` plugins load from Adobe's
+shared plugin folder. The Cinema 4D renderer does not.
 
 ### How do I install After Effects on Linux?
 
@@ -125,12 +175,12 @@ Clone this repository and run `./install.sh` (see [Quick start](#quick-start)). 
 packages, Wine, DXVK, vkd3d-proton, the CUDA bridge and your After Effects files, and ends with
 `scripts/doctor.sh`. Nothing is compiled: the patched Mesa (Vulkan and OpenGL driver) is downloaded as
 a prebuilt package from this project's releases, checked by SHA-256, and built from source only when no
-package fits your system. You provide the files of your own licensed After Effects 2024 or 2026.
+package fits your system. You provide the files of your own licensed After Effects 2024, 2026 or 2027.
 
 ### Does NuxFX include After Effects or a license?
 
 No. NuxFX contains no Adobe software and does not change Adobe's licensing or activation. You need
-your own licensed copy of After Effects 2024 or 2026. NuxFX itself is free software (GPL-3.0-or-later).
+your own licensed copy of After Effects 2024, 2026 or 2027. NuxFX itself is free software (GPL-3.0-or-later).
 
 ### Does it work on Wayland?
 
@@ -161,7 +211,7 @@ yet. Reports are welcome; attach the output of `scripts/doctor.sh`.
 
 ### Which After Effects versions work?
 
-NuxFX targets After Effects 2024 (24.6.2) and 2026 (26.5). Other versions were not tested.
+NuxFX targets After Effects 2024 (24.6.2), 2026 (26.5) and 2027 (27.0). Other versions were not tested.
 
 ### How is NuxFX related to AEGNUX?
 

@@ -33,7 +33,9 @@ else
     ok "host-driver route: the host's own Vulkan and OpenGL drivers are used; dzn is not needed"
 fi
 ok "Vulkan driver mode: $MODE"
-if [ -e /dev/ntsync ]; then ok "/dev/ntsync present"; else warn "/dev/ntsync missing: Wine's NTsync is not used on this kernel"; fi
+# The Wine TkG runner synchronizes through NTsync when the kernel has /dev/ntsync, otherwise through the wineserver: it is
+# built without esync and fsync, so WINEESYNC and WINEFSYNC change nothing.
+if [ -e /dev/ntsync ]; then ok "/dev/ntsync present"; else warn "/dev/ntsync missing: Wine's NTsync is not used on this kernel (the runner then synchronizes through the wineserver; it has no esync or fsync)"; fi
 ok "ptrace_scope: $(cat /proc/sys/kernel/yama/ptrace_scope 2> /dev/null || echo unknown) (1: a debugger can attach only to its own child processes)"
 if [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
     ok "display: ${DISPLAY:-} ${WAYLAND_DISPLAY:-}"
@@ -79,22 +81,39 @@ if [ -f "$AEGNUX_CONFIG" ]; then
     if [ -n "$UNKNOWN" ]; then warn "aegnux.conf keys that are ignored: $UNKNOWN"; else ok "aegnux.conf: all keys are used"; fi
 fi
 if [ -x "$WINE_BIN_DIR/wine" ]; then
-    ok "Wine runner: $("$WINE_BIN_DIR/wine" --version 2>/dev/null) (tested: wine-11.12 TkG with After Effects 24.6, wine-11.17 TkG with 26.5)"
+    # install.sh installs the newest Wine TkG staging build (or the one AEGNUX_WINE_VERSION pins) and updates the runner
+    # when it runs again; GitHub is asked here for the newest one.
+    RUNNER_V=$("$WINE_BIN_DIR/wine" --version 2> /dev/null)
+    if [ -n "${AEGNUX_WINE_VERSION:-}" ]; then
+        WANT=$AEGNUX_WINE_VERSION; WHY="pinned by AEGNUX_WINE_VERSION"
+    else
+        WANT=$(aegnux_wine_release | cut -d' ' -f1); WHY="the newest Wine TkG staging build"
+    fi
+    case "$RUNNER_V" in
+        "wine-$WANT."*|"wine-$WANT "*) ok "Wine runner: $RUNNER_V ($WHY)" ;;
+        *) if [ -z "$WANT" ]; then
+               ok "Wine runner: $RUNNER_V (GitHub could not be asked for the newest build; tested: $AEGNUX_WINE_TESTED)"
+           else
+               warn "Wine runner: $RUNNER_V, but $WHY is $WANT: ./install.sh updates the runner"
+           fi ;;
+    esac
 else
     fail "no Wine runner at $WINE_BIN_DIR (set WINE_BIN_DIR)"
 fi
-if [ -x "$WINE_BIN_DIR/wine" ] && case "$(aegnux_ae_version)" in 2[6-9].*|[3-9][0-9].*) true ;; *) false ;; esac; then
+if [ -x "$WINE_BIN_DIR/wine" ]; then
     D2D_OUT=$("$AEGNUX_SCRIPTS_DIR/patch_wine_d2d1.sh" --check 2>&1); D2D_RC=$?
     case "$D2D_RC" in
-        0) ok "Direct2D: EndDraw for command lists works (patches-wine/)" ;;
-        4) warn "Direct2D: Wine's d2d1.dll still answers EndDraw for command lists with E_NOTIMPL; After Effects 26 then shows a 'Direct2D Drawbot error' box: ./install.sh applies the fix" ;;
-        *) warn "Direct2D: $D2D_OUT" ;;
+        0) ok "Direct2D: both fixes are in Wine's d2d1.dll (EndDraw for command lists; streaming a path geometry whose Close() failed; patches-wine/)" ;;
+        4) warn "Direct2D: a fix is missing from Wine's d2d1.dll (After Effects 26 and newer show 'Direct2D Drawbot error' boxes, 27 stops before its first window): ./install.sh applies them" ;;
+        *) while IFS= read -r l; do
+               case "$l" in *"not found"*) warn "Direct2D: ${l#d2d1.dll: }" ;; esac
+           done <<< "$D2D_OUT" ;;
     esac
 fi
 if [ -f "$WINEPREFIX/system.reg" ]; then ok "prefix: $WINEPREFIX"; else fail "no Wine prefix at $WINEPREFIX (set WINEPREFIX)"; fi
 if grep -aq '^"RelayExclude"' "$WINEPREFIX/user.reg" 2> /dev/null; then warn "the prefix has a RelayExclude list (wine.inf): relay traces hide the critical-section calls; remove it from HKCU\Software\Wine\Debug to see them"; fi
 if [ -f "$AE_DIR/AfterFX.exe" ]; then
-    ok "After Effects: $AE_DIR (version ${AE_VERSION:-$(aegnux_ae_version)}; tested: 24.6, 26.5)"
+    ok "After Effects: $AE_DIR (version ${AE_VERSION:-$(aegnux_ae_version)}; tested: 24.6, 26.5, 27.0)"
     # After Effects 26 and newer start some programs and a browser (CEF) from Adobe Desktop Common
     case "$(aegnux_ae_version | cut -d. -f1)" in
         2[6-9]|[3-9][0-9])
@@ -112,6 +131,19 @@ if [ -f "$AE_DIR/AfterFX.exe" ]; then
                 ok "C++ exception handling: Microsoft's vcruntime140_1.dll is next to AfterFX.exe"
             else
                 warn "vcruntime140_1.dll of the Visual C++ 14.44 runtime is not next to AfterFX.exe: TIFF and Photoshop output, Vibrance and Brightness & Contrast (software mode) fail without it; run ./install.sh to add it"
+            fi ;;
+    esac
+    # After Effects 27 needs Microsoft's ucrtbase.dll in the prefix's system32 (the API sets it imports the C runtime
+    # through are loaded from there only) and an override for AfterFX.exe: with Wine's builtin copy it dies ten seconds
+    # after the start.
+    case "$(aegnux_ae_version | cut -d. -f1)" in
+        2[7-9]|[3-9][0-9])
+            UCRT="$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"
+            if [ -f "$UCRT" ] && ! grep -aq "Wine builtin DLL" "$UCRT" \
+               && grep -q '"ucrtbase"="native' "$WINEPREFIX/user.reg" 2> /dev/null; then
+                ok "C runtime: Microsoft's ucrtbase.dll is in the prefix and loaded for AfterFX.exe"
+            else
+                warn "After Effects 27 needs the ucrtbase.dll of your Windows installation in the prefix (system32) and an override for AfterFX.exe, otherwise it exits about ten seconds after the start; run ./install.sh --windows DIR"
             fi ;;
     esac
 else

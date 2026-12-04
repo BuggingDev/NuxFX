@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Copyright (C) 2026 NuxFX contributors
-# Launches After Effects 2024 under Wine with the dzn ICD. The apiVersion layer is optional
+# Launches After Effects (24.6, 26.5 or 27.0) under Wine with the dzn ICD. The apiVersion layer is optional
 # (AEGNUX_APIVER_LAYER=1).
 #
 #   launch_ae.sh [SECONDS]   stop AE after SECONDS (default 0: no limit)

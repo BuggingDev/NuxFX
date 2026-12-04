@@ -9,7 +9,7 @@
 
 AEGNUX_CONFIG="${AEGNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/aegnux/aegnux.conf}"
 # Keys read from the config file. Other lines are ignored; doctor.sh reports them.
-AEGNUX_CONFIG_KEYS="AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
+AEGNUX_CONFIG_KEYS="AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES AEGNUX_WINE_VERSION WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
 if [ -f "$AEGNUX_CONFIG" ]; then
     while IFS= read -r _aegnux_line || [ -n "$_aegnux_line" ]; do
         _aegnux_line=${_aegnux_line%$'\r'}
@@ -52,9 +52,55 @@ AEGNUX_D3D12_LIBDIR="${AEGNUX_D3D12_LIBDIR:-/usr/lib/wsl/lib}"
 # own mishandles the C++ exceptions of the Photoshop engine (TIFF and Photoshop output, Vibrance and Brightness & Contrast in
 # software mode failed). SHA-256 of the file in Microsoft's Visual C++ 14.44 redistributable (install.sh unpacks it).
 AEGNUX_VCRUNTIME140_1_SHA=1f2d41c4aa5db0bc33ebf7b66d72943a817d7ce6cbe880502a9403823633093f
+# Wine runner: install.sh takes the newest Wine TkG staging build of Kron4ek/Wine-Builds (amd64-wow64) and looks it up
+# on GitHub every time it runs, so running it again updates the runner. AEGNUX_WINE_VERSION pins a version (for example
+# 11.23). The version below is the newest one this checkout was tested with; install.sh takes it when GitHub cannot be
+# asked.
+AEGNUX_WINE_TESTED=11.23
+AEGNUX_WINE_TESTED_SHA=ff46fd9db0feeeadef682062eabfece270e3ef5da910a7092725a18505c07ab8
 
 export AEGNUX_CONFIG AEGNUX_HOME WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD
 export DZN_PREFIX AEGNUX_GL_PREFIX AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_D3D12_LIBDIR AEGNUX_AUDIO_RUN
+
+# aegnux_wine_release [VERSION]: prints "VERSION SHA256 URL" of a Wine TkG staging build (amd64-wow64) of
+# Kron4ek/Wine-Builds: VERSION, or the newest one when it is empty. Only releases named N.N or N.N-rcN that have the
+# package count (the repository also holds other builds, such as Proton), and only with the SHA-256 that GitHub
+# publishes for the file. Prints nothing and fails when GitHub cannot be asked or has no such build (needs curl and
+# python3).
+aegnux_wine_release() {
+    local api="https://api.github.com/repos/Kron4ek/Wine-Builds/releases"
+    command -v curl > /dev/null 2>&1 && command -v python3 > /dev/null 2>&1 || return 1
+    if [ -n "${1:-}" ]; then api="$api/tags/$1"; else api="$api?per_page=60"; fi
+    curl -fsSL --max-time 30 -H 'Accept: application/vnd.github+json' "$api" 2> /dev/null | python3 -I -c '
+import json, re, sys
+want = sys.argv[1]
+try:
+    releases = json.load(sys.stdin)
+except ValueError:
+    sys.exit(1)
+if isinstance(releases, dict):
+    releases = [releases]
+best = None
+for r in releases:
+    if not isinstance(r, dict) or r.get("draft"):
+        continue
+    tag = r.get("tag_name") or ""
+    m = re.fullmatch(r"(\d+)\.(\d+)(?:-rc(\d+))?", tag)
+    if not m or (want and tag != want):
+        continue
+    name = "wine-%s-staging-tkg-amd64-wow64.tar.xz" % tag
+    for a in r.get("assets") or []:
+        digest = a.get("digest") or ""
+        if a.get("name") == name and re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
+            # a release candidate comes before the release of the same number
+            key = (int(m[1]), int(m[2]), m[3] is None, int(m[3] or 0))
+            if best is None or key > best[0]:
+                best = (key, tag, digest[7:], a.get("browser_download_url") or "")
+if best is None or not best[3].startswith("https://github.com/Kron4ek/Wine-Builds/releases/download/"):
+    sys.exit(1)
+print(best[1], best[2], best[3])
+' "${1:-}"
+}
 
 # True on the Direct3D 12 route: the GPU is reachable through Direct3D 12 (/dev/dxg), so Vulkan
 # comes from Mesa's dzn and OpenGL from Mesa's d3d12 driver. False on a host with a native GPU

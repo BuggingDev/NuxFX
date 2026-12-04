@@ -13,7 +13,8 @@
 #   AEGNUX_DIRECTX_DISPLAY=1 does not set it, and sets it back to false where an earlier start wrote it
 #   (the panel is then empty while CUDA is in use).
 # DSEnableOpenGL = false (Debug Database.txt) and show_issues_at_startup = false (SCRPriorState.json), After Effects 26
-#   and newer only: the reasons are at the lines that set them, below.
+#   and newer only: the reasons are at the lines that set them, below. After Effects 27 keeps DSEnableOpenGL = true and
+#   gets AEDisplay.ForceCompleteHardwareBlitPipeFailure = true instead.
 # "Pref_SCRIPTING_FILE_NETWORK_SECURITY" = "1" (Prefs.txt, "Main Pref Section v2"), only with AEGNUX_SCRIPT_FILE_ACCESS=1
 #   "Allow Scripts to Write Files and Access Network". The tests that read their result back from a
 #   startup script (text, effects) need it; it is off by default, as in After Effects.
@@ -97,19 +98,37 @@ if [ "$(aegnux_audio_plan)" = nodevice ]; then NO_DEVICES=true; else NO_DEVICES=
 
 printf '%s\n' "$DIRS" | while IFS= read -r dir; do
     [ -n "$dir" ] || continue
+    # A prefix keeps the preferences folder of every version that ran in it (26.5, 27.0, ...); each gets the settings of
+    # its own version, which is the folder's name.
+    DIR_MAJOR=${dir##*/}
+    DIR_MAJOR=${DIR_MAJOR%%.*}
+    case "$DIR_MAJOR" in ''|*[!0-9]*) DIR_MAJOR=$AE_MAJOR ;; esac
     if [ "${AEGNUX_DIRECTX_DISPLAY:-0}" != 1 ]; then
         set_db_pref "$dir/Debug Database.txt" DS.DisableDirectXDisplay true false
     elif grep -q "^DS\.DisableDirectXDisplay$TAB" "$dir/Debug Database.txt" 2> /dev/null; then
         # an earlier start wrote the flag: switch it off again, otherwise the DirectX display stays disabled
         set_db_pref "$dir/Debug Database.txt" DS.DisableDirectXDisplay false false
     fi
-    if [ "$AE_MAJOR" -ge 26 ]; then
+    if [ "$DIR_MAJOR" -ge 26 ]; then
         # DSEnableOpenGL = false (After Effects 26)
         #   With the DirectX display off, After Effects 26 draws the Composition, Layer and Footage panels through its
         #   OpenGL display surface, and under Wine that surface stays black. Without it the software display is used
         #   (the viewer says "Display Acceleration Disabled"; rendering with CUDA is not affected).
         #   AEGNUX_GL_DISPLAY=1 leaves the OpenGL display on.
-        if [ "${AEGNUX_GL_DISPLAY:-0}" != 1 ]; then
+        # After Effects 27 has no software display surface: with both display surfaces off it fails with "No valid
+        #   Surface implementation found. DXEnabled:0, glEnabled:0" and shows "Crash in progress" on a black window.
+        #   Its OpenGL surface draws the interface under Wine, and only the frames of the viewer panels stay black,
+        #   so for 27 the surface stays on and AEDisplay.ForceCompleteHardwareBlitPipeFailure = true sends those
+        #   frames through the software path (the viewer says "Display Acceleration Disabled", as in 26).
+        #   AEGNUX_GL_DISPLAY=1 leaves the hardware path on.
+        if [ "$DIR_MAJOR" -ge 27 ]; then
+            set_db_pref "$dir/Debug Database.txt" DSEnableOpenGL true true
+            if [ "${AEGNUX_GL_DISPLAY:-0}" != 1 ]; then
+                set_db_pref "$dir/Debug Database.txt" AEDisplay.ForceCompleteHardwareBlitPipeFailure true false
+            elif grep -q "^AEDisplay\.ForceCompleteHardwareBlitPipeFailure$TAB" "$dir/Debug Database.txt" 2> /dev/null; then
+                set_db_pref "$dir/Debug Database.txt" AEDisplay.ForceCompleteHardwareBlitPipeFailure false false
+            fi
+        elif [ "${AEGNUX_GL_DISPLAY:-0}" != 1 ]; then
             set_db_pref "$dir/Debug Database.txt" DSEnableOpenGL false true
         elif grep -q "^DSEnableOpenGL$TAB" "$dir/Debug Database.txt" 2> /dev/null; then
             set_db_pref "$dir/Debug Database.txt" DSEnableOpenGL true true

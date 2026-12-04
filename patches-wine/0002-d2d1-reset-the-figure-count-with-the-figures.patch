@@ -1,0 +1,25 @@
+From: NuxFX <nuxfx@users.noreply.github.com>
+Subject: [PATCH] d2d1: Reset the figure count when the figures of a path geometry are freed.
+
+When ID2D1GeometrySink::Close() fails (for example when the triangulation of a path fails with "Triangle not
+found."), d2d_path_geometry_free_figures() frees the figure array and sets it to NULL, but keeps figure_count.
+ID2D1PathGeometry::Stream() refuses such a geometry (its state is not CLOSED), but geometry groups and transformed
+geometries stream their source through geometry->ops->stream(), which does not look at the state, and
+d2d_path_geometry_stream() then reads figure_count figures from the null array. Adobe After Effects 27 creates such
+a group while it draws its first window and dies with an access violation in d2d1.dll.
+
+Against wine-11.23 (the same code is in master). scripts/patch_wine_d2d1.sh makes the equivalent change in the
+d2d1.dll of the runner: the two loops of d2d_path_geometry_stream() test the figure array instead of the count before
+their first pass.
+---
+diff --git a/dlls/d2d1/geometry.c b/dlls/d2d1/geometry.c
+--- a/dlls/d2d1/geometry.c
++++ b/dlls/d2d1/geometry.c
+@@ -3480,6 +3480,7 @@ static void d2d_path_geometry_free_figures(struct d2d_geometry *geometry)
+     free(geometry->u.path.figures);
+     geometry->u.path.figures = NULL;
+     geometry->u.path.figures_size = 0;
++    geometry->u.path.figure_count = 0;
+ }
+
+ static BOOL d2d_geometry_get_bezier_segment_idx(struct d2d_geometry *geometry, struct d2d_segment_idx *idx, BOOL next)
