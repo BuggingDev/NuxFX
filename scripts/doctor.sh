@@ -222,6 +222,47 @@ else
     warn "vulkaninfo not installed, Vulkan devices not listed ($(aegnux_pkg_hint vulkan-tools))"
 fi
 
+if ! is_d3d12_host; then
+    echo "OpenGL (host driver)"
+    if have glxinfo; then
+        GLR=$(glxinfo 2>/dev/null | sed -n 's/^OpenGL renderer string: //p' | head -n 1)
+        case "$GLR" in
+            *llvmpipe*|*softpipe*) warn "OpenGL renderer is software ($GLR): Wine's panel drawing falls back to the CPU; install the Mesa DRI driver for your GPU" ;;
+            "") warn "no OpenGL renderer reported by glxinfo" ;;
+            *) ok "OpenGL renderer: $GLR" ;;
+        esac
+    else
+        warn "glxinfo not installed, the OpenGL renderer is not listed ($(aegnux_pkg_hint mesa-utils))"
+    fi
+fi
+
+echo "OpenCL (AMD)"
+if [ "$(aegnux_host_gpu_vendor)" != AMD ]; then
+    ok "host GPU is not AMD: the OpenCL route does not apply"
+elif [ "${AEGNUX_OPENCL:-1}" = 0 ]; then
+    warn "AEGNUX_OPENCL=0 (or --no-opencl was given): After Effects renders in software on this AMD GPU; remove it from $AEGNUX_CONFIG to use OpenCL"
+elif ROCM_ICD=$(aegnux_rocm_opencl_icd); then
+    ok "ROCm OpenCL ICD: $ROCM_ICD (Wine's opencl.dll thunks to it; aegnux_env pins it with OCL_ICD_VENDORS)"
+    if [ -f "$AE_DIR/opencl.dll" ]; then
+        ok "OpenCL shim: $AE_DIR/opencl.dll (the D3D11 interop queries GPUFoundation needs for Advanced 3D)"
+    else
+        warn "OpenCL shim missing ($AE_DIR/opencl.dll): build it with scripts/build_opencl_shim.sh or re-run ./install.sh; without it Advanced 3D stays Classic 3D"
+    fi
+    DEVS=$(aegnux_opencl_device_name)
+    if [ -n "$DEVS" ]; then
+        printf '%s\n' "$DEVS" | while IFS= read -r d; do ok "OpenCL device: $d"; done
+    else
+        warn "clinfo reports no OpenCL device (is the ICD readable, and is a user in the render/video group?)"
+    fi
+    if [ "${AEGNUX_OPENCL:-0}" != 1 ]; then
+        warn "AEGNUX_OPENCL is not written to $AEGNUX_CONFIG: run ./install.sh so scripts/launch_ae.sh pins the ICD for After Effects"
+    fi
+elif aegnux_amd_opencl; then
+    warn "only Mesa's Rusticl OpenCL ICD is installed: After Effects rejects its platform vendor (Mesa/X.org) in GPUSniffer, so AE renders in software. Install the ROCm ICD instead: $(aegnux_pkg_hint amd-opencl)"
+else
+    warn "no AMD OpenCL ICD installed: After Effects renders in software on this AMD GPU. Install it with: $(aegnux_pkg_hint amd-opencl)"
+fi
+
 echo "Wine runtime libraries"
 MISSING_LIBS=$(aegnux_wine_libs_missing | tr '\n' ' ')
 if [ -z "$MISSING_LIBS" ]; then
@@ -342,8 +383,16 @@ CUDA_LIB=""
 for l in "$AEGNUX_D3D12_LIBDIR/libcuda.so.1" $(ldconfig -p 2>/dev/null | sed -n 's/.*libcuda\.so\.1 .*=> //p'); do
     if [ -e "$l" ]; then CUDA_LIB=$l; break; fi
 done
-# What After Effects renders with on a host without CUDA (AMD and Intel GPUs).
-NO_CUDA_RENDER="AE renders in software (Mercury Software Only); Advanced 3D is unavailable"
+# What After Effects renders with on a host without CUDA (AMD and Intel GPUs). On an AMD GPU
+# with the ROCm OpenCL ICD, AE's OpenCL backend is the acceleration route (measured with
+# GPUSniffer and tests/run_ae_effects_test.sh on an RX 6700 XT); Advanced 3D needs CUDA either way.
+if aegnux_amd_opencl_enabled && aegnux_rocm_opencl_icd > /dev/null && [ -f "$AE_DIR/opencl.dll" ]; then
+    NO_CUDA_RENDER="Advanced 3D works on this AMD GPU through the OpenCL shim; GPU effects still do not render in OPENCL mode, and in DIRECTX mode only the first few renders of a session (technical-note 18)"
+elif aegnux_amd_opencl_enabled && aegnux_rocm_opencl_icd > /dev/null; then
+    NO_CUDA_RENDER="Advanced 3D stays Classic 3D without the OpenCL shim (scripts/build_opencl_shim.sh); AE renders in software"
+else
+    NO_CUDA_RENDER="AE renders in software (Mercury Software Only); Advanced 3D is unavailable"
+fi
 if [ -z "$CUDA_LIB" ]; then
     ok "no CUDA on this host (CUDA needs an NVIDIA GPU and its driver): $NO_CUDA_RENDER"
 elif [ "${AEGNUX_DISABLE_CUDA:-0}" = 1 ]; then

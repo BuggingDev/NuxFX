@@ -9,7 +9,7 @@
 
 AEGNUX_CONFIG="${AEGNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/aegnux/aegnux.conf}"
 # Keys read from the config file. Other lines are ignored; doctor.sh reports them.
-AEGNUX_CONFIG_KEYS="AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES AEGNUX_WINE_VERSION WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
+AEGNUX_CONFIG_KEYS="AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_OPENCL AEGNUX_FORCE_DIRECTX_COMPUTE AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES AEGNUX_WINE_VERSION WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
 if [ -f "$AEGNUX_CONFIG" ]; then
     while IFS= read -r _aegnux_line || [ -n "$_aegnux_line" ]; do
         _aegnux_line=${_aegnux_line%$'\r'}
@@ -263,6 +263,61 @@ aegnux_gpu_vendor_name() {
     esac
 }
 
+# The vendor of the host's display GPU (AMD, NVIDIA, Intel or empty when lspci cannot tell):
+# the first VGA/3D controller's id in lspci -nn output, for example "[1002:73df]".
+aegnux_host_gpu_vendor() {
+    local ven
+    ven=$(lspci -nn 2>/dev/null | grep -iE "VGA compatible controller|3D controller|Display controller" \
+        | grep -oE "\[[0-9a-fA-F]{4}:[0-9a-fA-F]{4}\]" | tail -n 1 | tr -d '[]' | cut -d: -f1 | tr 'A-F' 'a-f')
+    [ -n "$ven" ] || return 0
+    aegnux_gpu_vendor_name "$ven"
+}
+
+# An AMD OpenCL ICD is installed (ROCm's amdocl64, amdgpu-pro's, or Mesa's Rusticl for an AMD
+# GPU): an *.icd file under an OpenCL vendors directory whose name says amd, rocm or amdocl.
+# Wine's opencl.dll is a thunk to the host's libOpenCL, so such an ICD is what After Effects
+# sees as its OpenCL device.
+aegnux_amd_opencl() {
+    local f
+    for f in /usr/share/OpenCL/vendors/*.icd /etc/OpenCL/vendors/*.icd; do
+        [ -e "$f" ] || continue
+        case "$(basename "$f" .icd)" in
+            *amd*|*rocm*|*amdocl*) return 0 ;;
+        esac
+        grep -qiE "amdocl|rocm|amdgpu" "$f" 2>/dev/null && return 0
+    done
+    return 1
+}
+
+# The ROCm/amdgpu-pro OpenCL ICD file, when it is installed. After Effects' device check
+# requires the platform vendor to be AMD's, which Mesa's Rusticl ("Mesa/X.org") fails
+# (measured with GPUSniffer on an RX 6700 XT), so only this ICD is offered to AE; Rusticl
+# alone is reported by doctor.sh but not pinned.
+aegnux_rocm_opencl_icd() {
+    local f
+    for f in /etc/OpenCL/vendors/amdocl64.icd /usr/share/OpenCL/vendors/amdocl64.icd \
+             /etc/OpenCL/vendors/amdocl*.icd /usr/share/OpenCL/vendors/amdocl*.icd; do
+        [ -e "$f" ] && { echo "$f"; return 0; }
+    done
+    return 1
+}
+
+# The OpenCL device names clinfo reports, one per line (for example the ROCm device
+# "gfx1031" and Mesa Rusticl's "AMD Radeon RX 6700 XT ..."), empty without clinfo.
+aegnux_opencl_device_name() {
+    command -v clinfo > /dev/null 2>&1 || return 0
+    clinfo -l 2>/dev/null | sed -n 's/^.*Device #[0-9]*: //p'
+}
+
+# OpenCL acceleration on this host: an AMD GPU with its OpenCL ICD installed, unless
+# AEGNUX_OPENCL=0. After Effects 2024's GPUFoundation has an OpenCL backend next to CUDA
+# and DirectX, so this is the AMD counterpart of the CUDA bridge (Advanced 3D still
+# needs CUDA and stays unavailable).
+aegnux_amd_opencl_enabled() {
+    [ "${AEGNUX_OPENCL:-1}" = 0 ] && return 1
+    [ "$(aegnux_host_gpu_vendor)" = AMD ] && aegnux_amd_opencl
+}
+
 aegnux_env() {
     export PATH="$WINE_BIN_DIR:$PATH"
     export WINEPREFIX
@@ -276,6 +331,20 @@ aegnux_env() {
             *,nocudauuid,*) ;;
             *) export DZN_DEBUG="${DZN_DEBUG:+$DZN_DEBUG,}nocudauuid" ;;
         esac
+    fi
+    # AMD + ROCm OpenCL: Wine's opencl.dll is the thunk to the host's libOpenCL, so After
+    # Effects enumerates the ROCm device (GPUSniffer measured on an RX 6700 XT: the Rusticl
+    # device is there too but AE rejects its platform vendor). The builtin must not be
+    # forced when the OpenCL shim is in the AE folder: "opencl=b" alone would load Wine's
+    # builtin and never the shim in $AE_DIR, and the Advanced 3D gate would stay shut.
+    # AEGNUX_OPENCL=0 leaves the enumeration alone, as on a host without the ROCm ICD.
+    if aegnux_amd_opencl_enabled && aegnux_rocm_opencl_icd > /dev/null; then
+        if [ -f "$AE_DIR/opencl.dll" ]; then
+            overrides="$overrides;opencl=n,b"
+        else
+            overrides="$overrides;opencl=b"
+        fi
+        [ -z "${OCL_ICD_VENDORS:-}" ] && export OCL_ICD_VENDORS="$(aegnux_rocm_opencl_icd)"
     fi
     if [ -n "${AEGNUX_EXTRA_OVERRIDES:-}" ]; then overrides="$overrides;$AEGNUX_EXTRA_OVERRIDES"; fi
     # Overrides already set in the caller's environment come last, so they take precedence.
@@ -328,6 +397,15 @@ EOF
             export VK_LAYER_PATH="$AEGNUX_LAYER_DIR"
             export VK_LOADER_LAYERS_ENABLE=VK_LAYER_AEGNUX_apiversion
         fi
+    elif [ "$(aegnux_host_gpu_vendor)" = AMD ] && [ -z "${VK_ICD_FILENAMES:-}" ]; then
+        # Native AMD host: name the RADV ICD so Wine (DXVK, vkd3d-proton, AE's DirectX
+        # display) gets the real GPU and not a software device the loader might list first.
+        # A preset VK_ICD_FILENAMES always wins.
+        local icd
+        for icd in /usr/share/vulkan/icd.d/radeon_icd.x86_64.json /usr/share/vulkan/icd.d/radeon_icd.json \
+                   /usr/lib64/libvulkan_radeon.so /usr/share/vulkan/icd.d/radeon_icd*.json; do
+            case "$icd" in *".json") [ -e "$icd" ] && { export VK_ICD_FILENAMES="$icd"; break; } ;; esac
+        done
     fi
     # On the Direct3D 12 route OpenGL must go through Mesa's D3D12 Gallium driver; without it the
     # UI falls back to llvmpipe (CPU). Hosts with a native driver keep their own GL driver.
@@ -703,6 +781,11 @@ aegnux_pkg_hint() {
             dnf:xwayland) p=xorg-x11-server-Xwayland ;;
             pacman:xwayland) p=xorg-xwayland ;;
             zypper:xwayland) p=xwayland ;;
+            apt:amd-opencl) p=rocm-opencl-runtime ;;
+            dnf:amd-opencl) p=rocm-opencl ;;
+            pacman:amd-opencl) p=rocm-opencl-runtime ;;
+            zypper:amd-opencl) p=rocm-opencl-runtime ;;
+            apt:vulkan-tools|dnf:vulkan-tools|pacman:vulkan-tools|zypper:vulkan-tools) p=vulkan-tools ;;
         esac
         case " $out " in *" $p "*) ;; *) out="$out $p" ;; esac
     done

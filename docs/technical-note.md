@@ -444,3 +444,62 @@ registry, `aegnux_wine_gpus` in `common.sh`).
 4. vkd3d-proton logs `Buffer size ... exceeds maxBufferSize of 0` for the buffers After Effects creates: dzn advertises
    `VK_KHR_maintenance4` but `dzn_physical_device_get_properties()` never sets `maxBufferSize`, which the specification
    requires to be at least 2^30. vkd3d-proton logs it as a FIXME and goes on.
+
+## 18. AMD Radeon RX 6700 XT, real hardware (December 2026)
+
+Measured on bare hardware: CachyOS (Arch Linux), kernel 7.3.8-cachyos, AMD Radeon RX 6700 XT (Navi22,
+PowerColor), Mesa 26.3.2 (`radeonsi`, `radv`), ROCm OpenCL runtime 10.2 (`rocm-opencl-runtime`), After Effects
+24.6.2, Wine TkG 11.12, DXVK 3.0.1 and vkd3d-proton 3.0.1, host-driver route (no dzn). This section is the AMD
+counterpart of section 17: everything below was measured with the GPU modes After Effects actually offered on
+this machine (OPENCL, and DIRECTX with the flag of point 3).
+
+1. The Calder gate, disassembled. `BEE_IsCalderHardwareSupported` (BEE.dll) delegates to a registered prober in
+   AfterFXLib.dll. Its probe takes the device from `aedisplay!GetGfDevice()` (chosen by the PF renderer GUID:
+   CUDA, OpenCL, DirectX, ...; no project argument, gated by `MF::IsGPUAccelerationAvailable` and the
+   `GF.DisableAcceleratedDisplay` pref), then requires three things: the device's
+   `vtable+0x70` interop call succeeds, its D3D11 device reports feature level >= 11.0 (`0xB000`), and the
+   DXGI adapter reports >= 4,000,000,000 bytes of video memory. For a `DirectXDevice` the `+0x70` slot is a
+   stub that always returns false; for `OpenCLDevice` it returns true once the interop adapter field
+   (`[this+0x1A8]`, an `IDXGIAdapter*`) is filled. That field is filled only at context creation
+   (`vtable+0xB0`), which looks up `clGetDeviceIDsFromD3D11KHR` by
+   `clGetExtensionFunctionAddressForPlatform`, enumerates DXGI adapters and stores the one whose
+   `clGetDeviceIDsFromD3D11KHR` answer includes the device's own `cl_device_id`. There is no CUDA requirement
+   and no card-name list in this path (Adobe's published Advanced 3D list names Radeon Pro cards only, but the
+   gate itself checks capabilities, not names). Neither Wine's `opencl.dll` thunk nor ROCm's ICD exports the
+   D3D11 interop entry points, and ROCm's extension strings do not contain `cl_khr_d3d11_sharing`, so without
+   help the field stays null and every new comp falls back to Classic 3D with the not-supported box.
+2. The shim. `scripts/opencl_shim` is an `opencl.dll` proxy built by `scripts/build_opencl_shim.sh` and placed
+   in the After Effects folder: it forwards every OpenCL entry point to Wine's builtin `opencl.dll` (loaded
+   from `system32` by absolute path), appends `cl_khr_d3d11_sharing` to the platform and device extension
+   strings, answers `clGetDeviceIDsFromD3D11KHR` with the AMD GPU device - in the seven-argument calling
+   convention GPUFoundation uses (a textbook six-argument implementation reads the device count from the
+   wrong slot and the gate stays shut) - and strips `CL_CONTEXT_D3D11_DEVICE_KHR` from `clCreateContext`
+   properties, which ROCm rejects. Sharing actual D3D11 resources with OpenCL
+   (`clCreateFromD3D11KhrMemory` and friends) is not implemented and reports `CL_INVALID_OPERATION`; the gate
+   and the Calder renderer (its own `D3D11CreateDevice` through DXVK) do not need it. Mesa's Rusticl ICD is
+   not a substitute: GPUSniffer rejects its device on the platform vendor check ("Mesa/X.org"), so
+   `aegnux_env` pins `OCL_ICD_VENDORS` to the ROCm ICD and `opencl=b`.
+3. DirectX compute on 24. With `GF.ForceDirectXCompute = 1` in the Debug Database, After Effects 24 offers
+   `DIRECTX` on this AMD host (section 17 point 3 measured it never offered on 26/27, with the flag on or off;
+   GPUSniffer prints `Try DirectX: 1` here either way and accepts the adapter, 12,272 MB). `ae_prefs.sh` sets
+   the flag on the AMD route only. Effects then run through vkd3d-proton on RADV.
+4. Results (`tests/run_ae_amd_opencl_test.sh` packages points 1-3 as one check):
+   - GPUSniffer accepts the ROCm OpenCL device (`gfx1031`, "No capability restrictions detected") and the
+     DirectX adapter; the Rusticl device is rejected on its vendor.
+   - Advanced 3D works: `tests/run_ae_advanced3d_scene_test.sh` keeps `ADBE Calder` in OPENCL mode for all six
+     scenes (camera move, point light, Environment-light shadow, extruded text - extrusion depth is
+     accepted only under Calder - environment light, 30-solid stress), no magenta frames; the only failure
+     the test prints is its own "expected CUDA" GPU-type assertion.
+   - Effects: in SOFTWARE mode all 40 tested effects render. In DIRECTX mode only the first few renders
+     of a session produce frames (three of the forty in list order); reordering the list (Radial Blur and
+     Glow first) moves the failures with the position, not the effect, so the DirectX device dies after the
+     first few compute dispatches and never recovers in that session - no vkd3d error is logged. In OPENCL
+     mode every effect, including the base composite, produces no frame: a minimal source-kernel program
+     through Wine's thunk passes on both ROCm and Rusticl, so the thunk is fine; what ROCm rejects is After
+     Effects' precompiled kernel containers (`PTX/CL/*.cld/*.clz`, Windows-driver ISA binaries with no source
+     shipped). OPENCL is therefore the mode the Calder gate needs, not a usable effects mode on Linux; GPU
+     effects are not usable beyond a few renders in any mode here, and SOFTWARE is the exact fallback.
+   - Third-party `.aex` plugins are unaffected by the shim either way: none of the 357 bundled plugins
+     imports `nvcuda` directly (the CUDA dependency lives in GPUFoundation and the project GPU type), so
+     MediaCore loading works as on NVIDIA; a third-party plugin that imports CUDA itself still cannot load
+     on AMD, with or without this setup.

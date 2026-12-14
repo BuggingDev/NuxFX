@@ -34,8 +34,9 @@ scripts/launch_ae.sh    # or start "After Effects (NuxFX)" from your application
 You need:
 
 - x86-64 Linux with `sudo`, about 10 GB of free disk space and internet access
-- a GPU with a current driver: with NVIDIA, After Effects uses CUDA and the Advanced 3D renderer; with AMD or Intel it
-  renders in software and Advanced 3D is unavailable ([Which GPU do I need?](#which-gpu-do-i-need))
+- a GPU with a current driver: with NVIDIA, After Effects uses CUDA and the Advanced 3D renderer; with AMD it uses
+  the ROCm OpenCL route (Advanced 3D works, GPU effects through DirectX; measured on an RX 6700 XT) and with Intel it
+  renders in software ([Which GPU do I need?](#which-gpu-do-i-need))
 - the `Support Files` folder of your own After Effects 2024, 2026 or 2027 installation (on Windows:
   `C:\Program Files\Adobe\Adobe After Effects 2027\Support Files`; for 2026 and 2027 also the Windows
   folder with `--windows`, see [After Effects 2026](#after-effects-2026-265) and
@@ -52,7 +53,7 @@ skipped when you run it again. Options: `./install.sh --help`. Update: `git pull
 | Feature | Status |
 |---|---|
 | Composition panel and CUDA acceleration | Works |
-| AMD and Intel GPUs | Software rendering (Mercury Software Only) without Advanced 3D; tested by hiding CUDA, not on AMD or Intel hardware yet ([Which GPU do I need?](#which-gpu-do-i-need)) |
+| AMD GPUs (RX 6700 XT measured) | Advanced 3D works through the OpenCL shim; GPU effects are the weak point: in DIRECTX mode only the first few renders of a session produce frames, in OPENCL mode none at all (After Effects' OpenCL kernels are Windows-driver binaries ROCm rejects) - see [technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026). Software rendering always works. Intel GPUs: software rendering ([Which GPU do I need?](#which-gpu-do-i-need)) |
 | Advanced 3D renderer: cameras, lights, shadows, extruded text, up to 1920x1080 | Works (NVIDIA) |
 | Classic 3D renderer and Direct3D 11 windows | Works |
 | 40 common effects, rendered with CUDA and in software | Work |
@@ -197,15 +198,20 @@ recommended. [Details](docs/wayland.md).
 
 An NVIDIA GPU with a current driver gives CUDA acceleration and the Advanced 3D renderer, which needs CUDA.
 
-An AMD or Intel GPU has no CUDA. `install.sh` then skips the CUDA bridge and After Effects renders in software (Mercury
-Software Only): the Composition panel, effects, import and export work as with NVIDIA, the effects that After Effects
-accelerates with CUDA run on the CPU, and Advanced 3D is unavailable (After Effects says "Advanced 3D is not supported
-by the current hardware"; choose "Never Again" in that box and the Classic 3D renderer). `scripts/doctor.sh` names the
-GPU that Wine shows to After Effects. This mode was tested by hiding CUDA on the NVIDIA test machine (`AEGNUX_DISABLE_CUDA=1`): the effects,
-Composition panel and import/export tests pass with After Effects 26.5 and 27.0. It has not run on AMD or Intel hardware
-yet; reports with the output of `scripts/doctor.sh` are welcome. After Effects 26 and 27 also contain a DirectX
-(Direct3D 12) GPU mode, but they do not offer it here
-([technical note](docs/technical-note.md#17-amd-and-intel-gpus-december-2026)).
+An AMD GPU has no CUDA. `install.sh` then skips the CUDA bridge and installs the ROCm OpenCL ICD (system package)
+plus a small OpenCL shim (`scripts/opencl_shim`, built into the After Effects folder): Wine's `opencl.dll` thunk
+shows After Effects the ROCm device, and the shim supplies the D3D11 interop queries GPUFoundation needs, which is
+what lets the **Advanced 3D renderer open on AMD** - camera, lights, shadows and extruded text all verified on an
+RX 6700 XT ([technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)). Two
+caveats, both measured: effects rendered in the OPENCL mode itself produce no frames (After Effects' OpenCL kernels
+are precompiled for the Windows AMD driver and ROCm rejects them), and the DIRECTX mode that `ae_prefs.sh` enables
+with `GF.ForceDirectXCompute = 1` produces frames only for the first few renders of a session before the DirectX
+device dies (verified by reordering the effects test - the failures follow the position, not the effect). In software mode
+everything renders on the CPU. An Intel GPU has no OpenCL route here and renders in software only (the
+hidden-CUDA measurements of [technical note 17](docs/technical-note.md#17-amd-and-intel-gpus-december-2026) were made
+on the NVIDIA machine with `AEGNUX_DISABLE_CUDA=1`). `scripts/doctor.sh` names the GPU that Wine shows to After
+Effects and checks the ICD and the shim. After Effects 26 and 27 also contain a DirectX (Direct3D 12) GPU mode, but
+they do not offer it here.
 
 ### Which Linux distributions are supported?
 
@@ -242,7 +248,7 @@ More: [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ### What does not work yet?
 
-The Cinema 4D renderer (it needs Maxon's `cineware.dll`), sharing images between CUDA and Direct3D, and imported 3D models (not tested). AMD and Intel GPUs render in software (that mode was tested by hiding CUDA, not on their hardware), and bare hardware was not tested.
+The Cinema 4D renderer (it needs Maxon's `cineware.dll`), sharing images between CUDA and Direct3D, and imported 3D models (not tested). On AMD, effects in OPENCL mode and some effects in DIRECTX mode produce no frame ([technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)); Intel GPUs render in software. Bare NVIDIA hardware was not tested.
 The full list: [docs/known-issues.md](docs/known-issues.md).
 
 ## Documentation

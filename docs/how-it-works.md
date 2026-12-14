@@ -26,8 +26,9 @@ flowchart LR
   `d3dcompiler_47.dll`.
 - **Display.** Wine's X11 driver, which is XWayland on a Wayland desktop ([wayland.md](wayland.md)).
 - **GPU route, host drivers.** The system has a native GPU driver. Vulkan, OpenGL and CUDA come
-  from the host (`AEGNUX_VULKAN=system`); the installer skips dzn and the Mesa packages. This route is
-  written but has not been run on bare hardware yet.
+  from the host (`AEGNUX_VULKAN=system`); the installer skips dzn and the Mesa packages. This route has
+  been run on bare AMD hardware (Radeon RX 6700 XT, [technical note 18](technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026));
+  on bare NVIDIA hardware it is still untested.
 - **GPU route, Direct3D 12.** The GPU is reachable only through Direct3D 12 (`/dev/dxg`).
   [Mesa's Dozen driver](https://docs.mesa3d.org/drivers/dozen.html) provides Vulkan. The 27
   patches in `patches/` apply to pristine Mesa 25.2.8 and make it good enough for DXVK,
@@ -40,9 +41,13 @@ flowchart LR
   (`prebuilt/manifest.txt` has their SHA-256 and the hash of the patch series). `install.sh`
   downloads them with `scripts/fetch_prebuilt.sh`, and builds from source with `build_dzn.sh` and
   `build_gl.sh` only when no package fits the system.
-- **CUDA** needs an NVIDIA GPU (the `libcuda.so.1` of its driver). With an AMD or Intel GPU `install.sh` leaves the CUDA
-  bridge out, After Effects renders in software and Advanced 3D is unavailable; both GPU routes work otherwise the same
-  way ([technical note 17](technical-note.md#17-amd-and-intel-gpus-december-2026)).
+- **CUDA** needs an NVIDIA GPU (the `libcuda.so.1` of its driver). With an AMD GPU `install.sh` leaves the CUDA
+  bridge out and uses the ROCm OpenCL ICD through Wine's `opencl.dll` thunk plus the OpenCL shim
+  (`scripts/opencl_shim`): After Effects then offers OPENCL (which the Advanced 3D gate needs, and which
+  renders no frames on Linux - its precompiled kernels are Windows-driver binaries) and, with
+  `GF.ForceDirectXCompute = 1`, DIRECTX for GPU effects through vkd3d-proton; Advanced 3D works (measured on
+  an RX 6700 XT). An Intel GPU has neither route and renders in software. The routes work otherwise the same
+  way ([technical notes 17 and 18](technical-note.md#17-amd-and-intel-gpus-december-2026)).
 - **Audio.** After Effects plays through winmm, Wine's PulseAudio driver and the machine's sound
   server (PulseAudio, or PipeWire's PulseAudio server). RAM preview needs that path to work or to be
   absent. The sound server of the Direct3D 12 route suspends its output when idle and does not resume

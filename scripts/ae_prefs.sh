@@ -12,6 +12,10 @@
 #   and the panel stays empty. With this setting AE uses its non-DirectX display.
 #   AEGNUX_DIRECTX_DISPLAY=1 does not set it, and sets it back to false where an earlier start wrote it
 #   (the panel is then empty while CUDA is in use).
+# GF.ForceDirectXCompute = 1 (Debug Database.txt), only on the AMD OpenCL route
+#   (aegnux_amd_opencl_enabled in common.sh): After Effects 2024 offers its DirectX GPU mode
+#   on an AMD host only with this flag. AEGNUX_FORCE_DIRECTX_COMPUTE=0 leaves it at the -1
+#   default. See the lines that set it, below.
 # DSEnableOpenGL = false (Debug Database.txt) and show_issues_at_startup = false (SCRPriorState.json), After Effects 26
 #   and newer only: the reasons are at the lines that set them, below. After Effects 27 keeps DSEnableOpenGL = true and
 #   gets AEDisplay.ForceCompleteHardwareBlitPipeFailure = true instead.
@@ -108,6 +112,19 @@ printf '%s\n' "$DIRS" | while IFS= read -r dir; do
     elif grep -q "^DS\.DisableDirectXDisplay$TAB" "$dir/Debug Database.txt" 2> /dev/null; then
         # an earlier start wrote the flag: switch it off again, otherwise the DirectX display stays disabled
         set_db_pref "$dir/Debug Database.txt" DS.DisableDirectXDisplay false false
+    fi
+    # GF.ForceDirectXCompute (AMD route only; AEGNUX_FORCE_DIRECTX_COMPUTE=0 opts out)
+    #   On an AMD host After Effects 2024 offers its DirectX (D3D12 compute) GPU mode only
+    #   with this flag: GPUSniffer finds the DirectX adapter either way, but
+    #   availableGPUAccelTypes gains DIRECTX only with it (measured on an RX 6700 XT), and
+    #   with it the GPU-accelerated effects render through vkd3d-proton. After Effects 26
+    #   and 27 ignore the flag (their GPUSniffer prints Try DirectX: 0 regardless, see
+    #   docs/technical-note.md section 17). Set back to the -1 default when the AMD OpenCL
+    #   route is off.
+    if aegnux_amd_opencl_enabled && [ "${AEGNUX_FORCE_DIRECTX_COMPUTE:-1}" != 0 ]; then
+        set_db_pref "$dir/Debug Database.txt" GF.ForceDirectXCompute 1 -1
+    elif grep -q "^GF\.ForceDirectXCompute$TAB" "$dir/Debug Database.txt" 2> /dev/null; then
+        set_db_pref "$dir/Debug Database.txt" GF.ForceDirectXCompute -1 -1
     fi
     if [ "$DIR_MAJOR" -ge 26 ]; then
         # DSEnableOpenGL = false (After Effects 26)

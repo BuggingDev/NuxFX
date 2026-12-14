@@ -8,6 +8,7 @@ tests/run_gl_window_test.sh        # an OpenGL child window reaches the screen (
 tests/run_ae_viewer_test.sh        # the Composition panel shows a rendered comp
 tests/run_ae_wayland_test.sh       # the same, on a Wayland compositor (sway, headless) with XWayland
 AEGNUX_TEST_COMPOSITOR=kwin tests/run_ae_wayland_test.sh   # ... on KDE Plasma's KWin
+tests/run_ae_amd_opencl_test.sh    # AMD route: GPUSniffer OpenCL, Advanced 3D (Calder) text scene, DIRECTX effects (AMD hosts only)
 tests/run_ae_advanced3d_test.sh    # Advanced 3D renders a tilted 3D solid; the project uses CUDA
 tests/run_ae_advanced3d_scene_test.sh  # cameras, lights, shadows, Environment-light IBL, text and stress
 tests/run_ae_advanced3d_size_test.sh   # Advanced 3D frames from 480x270 to 1920x1080
@@ -148,6 +149,10 @@ scripts/gpu_sniffer_test.sh        # dzn entrypoint audit, then After Effects' G
   26 and 27 offer only software mode here, so both passes run in software and the test checks the
   effects alone. It passes when every applied effect renders in both modes; the table shows which
   effects change the picture and how far the two modes differ. About 5 to 8 minutes.
+- `run_ae_amd_opencl_test.sh` is the AMD route check (skips on non-AMD hosts): GPUSniffer must accept the
+  ROCm OpenCL device, the Advanced 3D text scene must pass under Calder in OPENCL mode (the scene test's
+  own CUDA expectation is parsed around, see [technical note 18](technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)),
+  and at least three of the first five effects must render in DIRECTX mode. About 10 minutes.
 - `run_ae_plugins_test.sh` is the compatibility check for third-party plugins: it reads
   `app.effects`, keeps every effect whose match name is not Adobe's (`ADBE ...`), applies each one
   to a layer over a test pattern, and renders frame 0. It reports the number of third-party effects

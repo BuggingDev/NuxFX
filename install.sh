@@ -20,6 +20,7 @@
 #     --home DIR           install folder (default ~/.local/share/aegnux)
 #     --no-packages        do not install system packages
 #     --no-cuda            do not install the CUDA bridge
+#     --no-opencl          do not use the AMD ROCm OpenCL ICD (After Effects then renders in software)
 #     --no-dzn             do not install dzn (default on native Linux)
 #     --build-from-source  build dzn and Mesa's OpenGL driver here instead of downloading the prebuilt
 #                          packages of this project (also: AEGNUX_PREBUILT=0)
@@ -29,7 +30,7 @@
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
-YES=0; DRY=0; FORCE=0; PACKAGES=1; CUDA=1; DZN=auto; PREBUILT=1
+YES=0; DRY=0; FORCE=0; PACKAGES=1; CUDA=1; OPENCL=1; DZN=auto; PREBUILT=1
 OPT_HOME=""; OPT_AE=""; OPT_WIN=""; PLUGIN_DIRS=(); EXT_DIRS=()
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -41,11 +42,12 @@ while [ $# -gt 0 ]; do
         --home) OPT_HOME=${2:-}; shift ;;
         --no-packages) PACKAGES=0 ;;
         --no-cuda) CUDA=0 ;;
+        --no-opencl) OPENCL=0 ;;
         --no-dzn) DZN=0 ;;
         --build-from-source) PREBUILT=0 ;;
         --force) FORCE=1 ;;
         --dry-run) DRY=1 ;;
-        -h|--help) sed -n '5,27p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '5,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -257,9 +259,26 @@ for l in "$AEGNUX_D3D12_LIBDIR/libcuda.so.1" $(ldconfig -p 2> /dev/null | sed -n
     [ -e "$l" ] && HAVE_CUDA=1 && break
 done
 [ "$CUDA" = 1 ] && [ "$HAVE_CUDA" = 0 ] && CUDA=0
-# An AMD or Intel GPU has no CUDA: After Effects then renders in software (Mercury Software Only) and Advanced 3D is
-# unavailable; the rest is the same (tests/run_ae_effects_test.sh and the others pass with AEGNUX_DISABLE_CUDA=1).
-[ "$HAVE_CUDA" = 0 ] && note "no libcuda found (CUDA needs an NVIDIA GPU and its driver; AMD and Intel GPUs have none): the CUDA bridge is skipped, After Effects renders in software and Advanced 3D is unavailable"
+# An AMD GPU has no CUDA, but After Effects 2024's GPUFoundation has an OpenCL backend next to CUDA
+# and DirectX: with the ROCm OpenCL ICD installed Wine's opencl.dll thunk shows AE the AMD device
+# and GPUSniffer accepts it (RX 6700 XT measured; Mesa's Rusticl device is rejected by AE's vendor
+# check). The Advanced 3D gate needs an interop-capable CUDA or OpenCL device, not CUDA itself; the
+# OpenCL shim built below supplies the missing D3D11 interop queries (section 18). An Intel GPU has
+# neither route and renders in software.
+HOST_GPU=$(aegnux_host_gpu_vendor)
+AMD_OPENCL=0
+[ "$HOST_GPU" = AMD ] && [ "$OPENCL" = 1 ] && [ "${AEGNUX_OPENCL:-1}" != 0 ] && AMD_OPENCL=1
+HAVE_ROCM_OPENCL=0
+aegnux_rocm_opencl_icd > /dev/null 2>&1 && HAVE_ROCM_OPENCL=1
+if [ "$HAVE_CUDA" = 0 ]; then
+    if [ "$AMD_OPENCL" = 1 ] && [ "$HAVE_ROCM_OPENCL" = 1 ]; then
+        note "no libcuda found (CUDA needs an NVIDIA GPU): the CUDA bridge is skipped; this AMD GPU's ROCm OpenCL ICD is present, so After Effects can use Mercury GPU Acceleration (OpenCL). Advanced 3D opens through the OpenCL shim built below"
+    elif [ "$AMD_OPENCL" = 1 ]; then
+        note "no libcuda found (CUDA needs an NVIDIA GPU): the CUDA bridge is skipped. This is an AMD GPU: the ROCm OpenCL ICD will be installed (see the plan), which lets After Effects use Mercury GPU Acceleration (OpenCL) instead of rendering in software. Advanced 3D opens through the OpenCL shim built below"
+    else
+        note "no libcuda found (CUDA needs an NVIDIA GPU and its driver; AMD and Intel GPUs have none): the CUDA bridge is skipped, After Effects renders in software and Advanced 3D is unavailable"
+    fi
+fi
 
 # A Wine program with a large working set needs many memory mappings, and some distributions
 # still ship the kernel default of 65530 (a likely cause of crashes when memory use is high).
@@ -318,9 +337,17 @@ say "  dzn (Mesa)        $MESA_PLAN"
 say "  OpenGL (Mesa)     $([ "$DZN" = 1 ] && echo "$MESA_PLAN (EGL and the d3d12 driver, Mesa 25.2.8)" || echo skipped)"
 say "  DXVK / vkd3d      3.0.1 / 3.0.1"
 if [ "$CUDA" = 1 ]; then CUDA_PLAN="nvidia-libs 1.0.2"
+elif [ "$HAVE_CUDA" = 0 ] && [ "$AMD_OPENCL" = 1 ]; then CUDA_PLAN="skipped: no NVIDIA driver (the AMD ROCm OpenCL ICD is used instead)"
 elif [ "$HAVE_CUDA" = 0 ]; then CUDA_PLAN="skipped: no NVIDIA driver (After Effects renders in software)"
 else CUDA_PLAN="skipped (--no-cuda)"; fi
 say "  CUDA bridge       $CUDA_PLAN"
+if [ "$AMD_OPENCL" = 1 ]; then
+    if [ "$HAVE_ROCM_OPENCL" = 1 ]; then OPENCL_PLAN="ROCm OpenCL ICD present ($(aegnux_rocm_opencl_icd))"
+    else OPENCL_PLAN="ROCm OpenCL ICD installed as a system package ($(aegnux_pkg_hint amd-opencl | sed 's/^sudo //'))"; fi
+    say "  OpenCL (AMD)      $OPENCL_PLAN"
+elif [ "$HOST_GPU" = AMD ]; then
+    say "  OpenCL (AMD)      skipped (--no-opencl or AEGNUX_OPENCL=0; After Effects renders in software)"
+fi
 say "  Plugins           ${#PLUGIN_DIRS[@]} folder(s)"
 say "  Extensions        ${#EXT_DIRS[@]} folder(s)"
 [ "$DRY" = 1 ] && { say; say "dry run: nothing changed"; exit 0; }
@@ -446,6 +473,12 @@ if [ "$PACKAGES" = 1 ]; then
     # The Vulkan loader is needed by Wine on every host; on the Direct3D 12 route the OpenGL
     # driver (Mesa's d3d12 Gallium driver) comes from the distribution's Mesa package.
     BASE+=(vulkan-loader)
+    # AMD GPU: the ROCm OpenCL ICD is what lets After Effects accelerate effects on an AMD card
+    # (Wine's opencl.dll thunks to it); clinfo is how doctor.sh and the user check the device.
+    if [ "$AMD_OPENCL" = 1 ]; then
+        BASE+=(clinfo mingw-gcc)
+        [ "$HAVE_ROCM_OPENCL" = 0 ] && BASE+=(amd-opencl)
+    fi
     is_d3d12_host && [ "$DZN" != 1 ] && BASE+=(mesa-dri)
     # python3 plays the silent stream that keeps the sound server of the Direct3D 12 route awake while
     # After Effects runs (scripts/sound_keepalive.sh; pacat does it as well), otherwise RAM preview breaks.
@@ -467,6 +500,8 @@ if [ "$PACKAGES" = 1 ]; then
     [ -n "$WINE_LIBS" ] && MISSING_ANY=1
     [ -n "$MESA_LIBS" ] && MISSING_ANY=1
     ldconfig -p 2> /dev/null | grep -q 'libvulkan\.so\.1' || MISSING_ANY=1
+    if [ "$AMD_OPENCL" = 1 ] && [ "$HAVE_ROCM_OPENCL" = 0 ]; then MISSING_ANY=1; fi
+    if [ "$AMD_OPENCL" = 1 ] && ! have x86_64-w64-mingw32-gcc; then MISSING_ANY=1; fi
     # The distribution's Mesa d3d12 driver is only used without the private OpenGL stack of this installer (--no-dzn).
     # (ls with three paths fails when any one of them is missing, so each path is tested on its own.)
     if is_d3d12_host && [ "$DZN" != 1 ]; then
@@ -609,6 +644,14 @@ mkdir -p "$(dirname "$AEGNUX_CONFIG")"
 touch "$AEGNUX_CONFIG"
 sed -i '/^AEGNUX_DISABLE_CUDA=/d' "$AEGNUX_CONFIG"
 [ "$CUDA" = 1 ] || echo "AEGNUX_DISABLE_CUDA=1" >> "$AEGNUX_CONFIG"
+# AMD + ROCm OpenCL, checked again here because the system packages step above may have
+# installed the ICD just now. scripts/common.sh (aegnux_env) pins Wine's opencl.dll thunk
+# and the ICD from this line; without it AE renders in software as before.
+sed -i '/^AEGNUX_OPENCL=/d' "$AEGNUX_CONFIG"
+if [ "$AMD_OPENCL" = 1 ] && aegnux_rocm_opencl_icd > /dev/null; then
+    echo "AEGNUX_OPENCL=1" >> "$AEGNUX_CONFIG"
+    export AEGNUX_OPENCL=1
+fi
 for kv in "AEGNUX_HOME=$AEGNUX_HOME" "AE_DIR=$AE_DIR" "WINE_BIN_DIR=$WINE_BIN_DIR" "WINEPREFIX=$WINEPREFIX"; do
     sed -i "/^${kv%%=*}=/d" "$AEGNUX_CONFIG"
     printf '%s\n' "$kv" >> "$AEGNUX_CONFIG"
@@ -713,6 +756,14 @@ if [ -f "$AE_DIR/CEPHtmlEngine/d3dcompiler_47.dll" ]; then
     run "Adobe's d3dcompiler_47 for Advanced 3D" cp "$AE_DIR/CEPHtmlEngine/d3dcompiler_47.dll" "$SYS32/d3dcompiler_47.dll"
 else
     note "CEPHtmlEngine/d3dcompiler_47.dll not found: Advanced 3D needs it"
+fi
+# AMD + ROCm OpenCL: build the OpenCL.dll proxy into the AE folder. It forwards to Wine's
+# builtin opencl.dll and implements the D3D11 interop queries GPUFoundation needs before
+# BEE_IsCalderHardwareSupported can pass; without it Advanced 3D stays Classic 3D on AMD
+# (docs/technical-note.md section 18). A failed build is not fatal: AE then renders in
+# software/OpenCL as without the proxy, and scripts/doctor.sh says so.
+if [ "$AMD_OPENCL" = 1 ] && aegnux_rocm_opencl_icd > /dev/null; then
+    soft "building the OpenCL shim (Advanced 3D on AMD)" "$HERE/scripts/build_opencl_shim.sh"
 fi
 
 step "Adobe Desktop Common"

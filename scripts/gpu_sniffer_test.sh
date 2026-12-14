@@ -24,4 +24,6 @@ cd "$AE_DIR"
 timeout 150 wine GPUSniffer.exe > "$AEGNUX_TEST_DIR/gpusniffer.txt" 2>&1
 echo "sniffer exit code: $?"
 grep -a "GPUSniffer result" "$AEGNUX_TEST_DIR/gpusniffer.txt" | head -n 1 | cut -c1-120
+echo "== GPU compute devices GPUSniffer accepts (OpenCL devices it rejects lose their vendor check line)"
+grep -aE "Try (CUDA|OpenCL|DirectX):|OpenCL system device count|Found OpenCL device Name|No capability restrictions|Found DirectX adapter|GPU Computation Info|Found [0-9]+ devices supporting GPU computation" "$AEGNUX_TEST_DIR/gpusniffer.txt" | head -n 20
 echo "full output: $AEGNUX_TEST_DIR/gpusniffer.txt"
