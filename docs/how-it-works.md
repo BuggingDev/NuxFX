@@ -43,11 +43,12 @@ flowchart LR
   `build_gl.sh` only when no package fits the system.
 - **CUDA** needs an NVIDIA GPU (the `libcuda.so.1` of its driver). With an AMD GPU `install.sh` leaves the CUDA
   bridge out and uses the ROCm OpenCL ICD through Wine's `opencl.dll` thunk plus the OpenCL shim
-  (`scripts/opencl_shim`): After Effects then offers OPENCL (which the Advanced 3D gate needs, and which
-  renders no frames on Linux - its precompiled kernels are Windows-driver binaries) and, with
-  `GF.ForceDirectXCompute = 1`, DIRECTX for GPU effects through vkd3d-proton; Advanced 3D works (measured on
-  an RX 6700 XT). An Intel GPU has neither route and renders in software. The routes work otherwise the same
-  way ([technical notes 17 and 18](technical-note.md#17-amd-and-intel-gpus-december-2026)).
+  (`scripts/opencl_shim`): After Effects then offers OPENCL (the mode the Advanced 3D gate needs, and the
+  one its GPU effects render in - the shim downgrades the one ROCm compiler error in Adobe's kernel source)
+  and, with `GF.ForceDirectXCompute = 1`, DIRECTX through vkd3d-proton, which dies after the first few
+  renders of a session and is not needed; Advanced 3D works (measured on an RX 6700 XT). An Intel GPU has
+  neither route and renders in software. The routes work otherwise the same way
+  ([technical notes 17 and 18](technical-note.md#17-amd-and-intel-gpus-december-2026)).
 - **Audio.** After Effects plays through winmm, Wine's PulseAudio driver and the machine's sound
   server (PulseAudio, or PipeWire's PulseAudio server). RAM preview needs that path to work or to be
   absent. The sound server of the Direct3D 12 route suspends its output when idle and does not resume

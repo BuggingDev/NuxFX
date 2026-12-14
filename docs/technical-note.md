@@ -474,11 +474,16 @@ this machine (OPENCL, and DIRECTX with the flag of point 3).
    strings, answers `clGetDeviceIDsFromD3D11KHR` with the AMD GPU device - in the seven-argument calling
    convention GPUFoundation uses (a textbook six-argument implementation reads the device count from the
    wrong slot and the gate stays shut) - and strips `CL_CONTEXT_D3D11_DEVICE_KHR` from `clCreateContext`
-   properties, which ROCm rejects. Sharing actual D3D11 resources with OpenCL
+   properties, which ROCm rejects. It substitutes this process's own AMD device into single-device
+   `clCreateContext`/`clBuildProgram` calls (the DisplaySurface preload manager builds with device handles
+   read from the GPUSniffer shared-memory struct - handles minted in the sniffer subprocess, which ROCm
+   rejects instantly in this process), and prepends `#pragma clang diagnostic ignored
+   "-Wincompatible-pointer-types"` to every source program (point 4). Sharing actual D3D11 resources with OpenCL
    (`clCreateFromD3D11KhrMemory` and friends) is not implemented and reports `CL_INVALID_OPERATION`; the gate
    and the Calder renderer (its own `D3D11CreateDevice` through DXVK) do not need it. Mesa's Rusticl ICD is
    not a substitute: GPUSniffer rejects its device on the platform vendor check ("Mesa/X.org"), so
-   `aegnux_env` pins `OCL_ICD_VENDORS` to the ROCm ICD and `opencl=b`.
+   `aegnux_env` pins `OCL_ICD_VENDORS` to the ROCm ICD and loads the shim first (`opencl=n,b` when the shim
+   is built - `opencl=b` alone would load Wine's builtin and bypass it).
 3. DirectX compute on 24. With `GF.ForceDirectXCompute = 1` in the Debug Database, After Effects 24 offers
    `DIRECTX` on this AMD host (section 17 point 3 measured it never offered on 26/27, with the flag on or off;
    GPUSniffer prints `Try DirectX: 1` here either way and accepts the adapter, 12,272 MB). `ae_prefs.sh` sets
@@ -490,15 +495,26 @@ this machine (OPENCL, and DIRECTX with the flag of point 3).
      scenes (camera move, point light, Environment-light shadow, extruded text - extrusion depth is
      accepted only under Calder - environment light, 30-solid stress), no magenta frames; the only failure
      the test prints is its own "expected CUDA" GPU-type assertion.
-   - Effects: in SOFTWARE mode all 40 tested effects render. In DIRECTX mode only the first few renders
-     of a session produce frames (three of the forty in list order); reordering the list (Radial Blur and
-     Glow first) moves the failures with the position, not the effect, so the DirectX device dies after the
-     first few compute dispatches and never recovers in that session - no vkd3d error is logged. In OPENCL
-     mode every effect, including the base composite, produces no frame: a minimal source-kernel program
-     through Wine's thunk passes on both ROCm and Rusticl, so the thunk is fine; what ROCm rejects is After
-     Effects' precompiled kernel containers (`PTX/CL/*.cld/*.clz`, Windows-driver ISA binaries with no source
-     shipped). OPENCL is therefore the mode the Calder gate needs, not a usable effects mode on Linux; GPU
-     effects are not usable beyond a few renders in any mode here, and SOFTWARE is the exact fallback.
+   - Effects in OPENCL mode (the default here): all 40 tested effects render, bit-identical to software
+     (max mean difference 0.00). Getting there took one compiler flag: GPUFoundation compiles its transfer
+     kernels from embedded OpenCL C source, and ROCm's LLVM frontend promotes the
+     `int*` -> `float*` implicit conversion in `Memory.cl` (`ReadFloat((__global const int*)inSrc, ...)`)
+     to an error (`-Wincompatible-pointer-types`, build log captured through the shim), which the Windows
+     AMD driver accepts as a warning - every GPU render needs those transfer kernels, so every frame failed.
+     The shim prepends `#pragma clang diagnostic ignored "-Wincompatible-pointer-types"` to every program
+     it creates from source (measured on a standalone reproducer: ROCm's option parser rejects the `-Wno-*`
+     spellings outright with `CL_INVALID_PROGRAM_EXECUTABLE` on every build, the pragma is accepted), and
+     the kernels build. (The precompiled `.clz` containers still fail with
+     `CL_INVALID_PROGRAM_EXECUTABLE` on ROCm; GPUFoundation falls back to the source builds and renders.)
+   - Effects in DIRECTX mode (point 3): only the first few renders of a session produce frames (three of
+     the forty in list order). Reordering the list (Radial Blur and Glow first) moves the failures with the
+     position, not the effect, and deleting `vkd3d-proton.cache` changes nothing, so the DirectX device dies
+     after the first few compute dispatches and never recovers in that session. Nothing is logged anywhere:
+     no amdgpu hang or reset in the kernel journal, no vkd3d error at `WINEDEBUG=+vkd3d,+dxgi`, no AE log
+     line. Suspects, in order: GPUFoundation's DirectX backend state (pipeline-library store/flush -
+     "Pipeline cache marked dirty. Flush is scheduled" appears in GPUSniffer's log - or descriptor-heap
+     bookkeeping) interacting with vkd3d-proton on RADV. With OPENCL working this mode is not needed on AMD;
+     it is kept documented because 26/27 may differ.
    - Third-party `.aex` plugins are unaffected by the shim either way: none of the 357 bundled plugins
      imports `nvcuda` directly (the CUDA dependency lives in GPUFoundation and the project GPU type), so
      MediaCore loading works as on NVIDIA; a third-party plugin that imports CUDA itself still cannot load

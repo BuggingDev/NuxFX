@@ -7,13 +7,12 @@
 #   2. the Advanced 3D (Calder) renderer must stay selected and extrude text (the text
 #      scene of tests/run_ae_advanced3d_scene_test.sh, parsed for its "feature text OK"
 #      line - that test's own verdict expects CUDA and is not used directly),
-#   3. effects must render in the DirectX GPU mode (first five of
-#      tests/run_ae_effects_test.sh; at least the first three must report DIRECTX ok).
-# Deliberately not required: effects rendering in the OpenCL mode itself. After Effects'
-# OpenCL kernels ship as precompiled binaries for the Windows AMD driver (.clz containers
-# in PTX/CL) which ROCm rejects, so OPENCL passes produce no frames on Linux (measured);
-# project mode OPENCL is still what the Calder gate needs, and the same effects render in
-# DIRECTX mode through vkd3d-proton. Skips (exit 0) on a non-AMD host.
+#   3. all 40 effects must render in the OPENCL GPU mode
+#      (tests/run_ae_effects_test.sh with AEGNUX_FX_GPU=OPENCL must pass outright; the shim
+#      downgrades the one ROCm compiler error in Adobe's kernel source, without which no
+#      OPENCL frame is produced at all - docs/technical-note.md section 18).
+# The DIRECTX mode is not checked: it dies after the first few renders of a session on
+# this stack and OPENCL does not need it. Skips (exit 0) on a non-AMD host.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 S="$HERE/../scripts"
@@ -69,13 +68,12 @@ if ! grep -qE "^feature text[[:space:]]+OK" "$SCENE_OUT"; then
 fi
 echo "Advanced 3D (Calder) works on this AMD GPU"
 
-echo "== effects in DIRECTX mode (first five)"
+echo "== effects in OPENCL mode (all forty)"
 FX_OUT=$(mktemp)
-AEGNUX_FX_GPU=DIRECTX AEGNUX_FX_LIMIT=5 AEGNUX_TEST_WAIT=300 "$HERE/run_ae_effects_test.sh" > "$FX_OUT" 2>&1 || true
-tail -n 10 "$FX_OUT"
-NOK=$(grep -c "DIRECTX ok" "$FX_OUT" || true)
-if [ "$NOK" -lt 3 ]; then
-    echo "FAIL: only $NOK of the first five effects rendered in DIRECTX mode (expected at least 3; full output: $FX_OUT)"
+if ! AEGNUX_FX_GPU=OPENCL AEGNUX_TEST_WAIT=600 "$HERE/run_ae_effects_test.sh" > "$FX_OUT" 2>&1; then
+    tail -n 15 "$FX_OUT"
+    echo "FAIL: the effects test did not pass in OPENCL mode (full output: $FX_OUT; frames in $AEGNUX_TEST_DIR/effects)"
     exit 1
 fi
-echo "PASS: AMD route works on this host (GPUSniffer OpenCL, Advanced 3D Calder, DIRECTX effects $NOK/5)"
+grep -E "^summary" "$FX_OUT" || true
+echo "PASS: AMD route works on this host (GPUSniffer OpenCL, Advanced 3D Calder, OPENCL effects 40/40)"

@@ -387,7 +387,7 @@ done
 # with the ROCm OpenCL ICD, AE's OpenCL backend is the acceleration route (measured with
 # GPUSniffer and tests/run_ae_effects_test.sh on an RX 6700 XT); Advanced 3D needs CUDA either way.
 if aegnux_amd_opencl_enabled && aegnux_rocm_opencl_icd > /dev/null && [ -f "$AE_DIR/opencl.dll" ]; then
-    NO_CUDA_RENDER="Advanced 3D works on this AMD GPU through the OpenCL shim; GPU effects still do not render in OPENCL mode, and in DIRECTX mode only the first few renders of a session (technical-note 18)"
+    NO_CUDA_RENDER="Advanced 3D and GPU effects work on this AMD GPU in OPENCL mode through the OpenCL shim; DIRECTX mode dies after the first few renders of a session and is not needed (technical-note 18)"
 elif aegnux_amd_opencl_enabled && aegnux_rocm_opencl_icd > /dev/null; then
     NO_CUDA_RENDER="Advanced 3D stays Classic 3D without the OpenCL shim (scripts/build_opencl_shim.sh); AE renders in software"
 else

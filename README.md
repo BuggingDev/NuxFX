@@ -53,7 +53,7 @@ skipped when you run it again. Options: `./install.sh --help`. Update: `git pull
 | Feature | Status |
 |---|---|
 | Composition panel and CUDA acceleration | Works |
-| AMD GPUs (RX 6700 XT measured) | Advanced 3D works through the OpenCL shim; GPU effects are the weak point: in DIRECTX mode only the first few renders of a session produce frames, in OPENCL mode none at all (After Effects' OpenCL kernels are Windows-driver binaries ROCm rejects) - see [technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026). Software rendering always works. Intel GPUs: software rendering ([Which GPU do I need?](#which-gpu-do-i-need)) |
+| AMD GPUs (RX 6700 XT measured) | Advanced 3D works through the OpenCL shim, and GPU effects render in OPENCL mode (all 40 tested effects, identical to software; the shim also downgrades one ROCm compiler error in Adobe's kernel source). DIRECTX mode is not usable beyond the first few renders of a session - see [technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026). Intel GPUs: software rendering ([Which GPU do I need?](#which-gpu-do-i-need)) |
 | Advanced 3D renderer: cameras, lights, shadows, extruded text, up to 1920x1080 | Works (NVIDIA) |
 | Classic 3D renderer and Direct3D 11 windows | Works |
 | 40 common effects, rendered with CUDA and in software | Work |
@@ -203,10 +203,12 @@ plus a small OpenCL shim (`scripts/opencl_shim`, built into the After Effects fo
 shows After Effects the ROCm device, and the shim supplies the D3D11 interop queries GPUFoundation needs, which is
 what lets the **Advanced 3D renderer open on AMD** - camera, lights, shadows and extruded text all verified on an
 RX 6700 XT ([technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)). Two
-caveats, both measured: effects rendered in the OPENCL mode itself produce no frames (After Effects' OpenCL kernels
-are precompiled for the Windows AMD driver and ROCm rejects them), and the DIRECTX mode that `ae_prefs.sh` enables
-with `GF.ForceDirectXCompute = 1` produces frames only for the first few renders of a session before the DirectX
-device dies (verified by reordering the effects test - the failures follow the position, not the effect). In software mode
+one caveat remains, measured: the DIRECTX mode that `ae_prefs.sh` enables with `GF.ForceDirectXCompute = 1`
+produces frames only for the first few renders of a session before the DirectX device dies (verified by reordering
+the effects test - the failures follow the position, not the effect). It is not needed: in OPENCL mode all 40 tested
+effects render identical to software, once the shim downgrades the one ROCm compiler error in Adobe's kernel source
+(`Memory.cl`'s incompatible-pointer-types, an error on ROCm and a warning on the Windows AMD driver) - see
+[technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026). In software mode
 everything renders on the CPU. An Intel GPU has no OpenCL route here and renders in software only (the
 hidden-CUDA measurements of [technical note 17](docs/technical-note.md#17-amd-and-intel-gpus-december-2026) were made
 on the NVIDIA machine with `AEGNUX_DISABLE_CUDA=1`). `scripts/doctor.sh` names the GPU that Wine shows to After
@@ -248,7 +250,7 @@ More: [docs/troubleshooting.md](docs/troubleshooting.md).
 
 ### What does not work yet?
 
-The Cinema 4D renderer (it needs Maxon's `cineware.dll`), sharing images between CUDA and Direct3D, and imported 3D models (not tested). On AMD, effects in OPENCL mode and some effects in DIRECTX mode produce no frame ([technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)); Intel GPUs render in software. Bare NVIDIA hardware was not tested.
+The Cinema 4D renderer (it needs Maxon's `cineware.dll`), sharing images between CUDA and Direct3D, and imported 3D models (not tested). On AMD, effects in DIRECTX mode stop producing frames after the first few renders of a session ([technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)); OPENCL and software modes render. Intel GPUs render in software. Bare NVIDIA hardware was not tested.
 The full list: [docs/known-issues.md](docs/known-issues.md).
 
 ## Documentation

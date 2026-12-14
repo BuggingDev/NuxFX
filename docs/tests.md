@@ -152,7 +152,8 @@ scripts/gpu_sniffer_test.sh        # dzn entrypoint audit, then After Effects' G
 - `run_ae_amd_opencl_test.sh` is the AMD route check (skips on non-AMD hosts): GPUSniffer must accept the
   ROCm OpenCL device, the Advanced 3D text scene must pass under Calder in OPENCL mode (the scene test's
   own CUDA expectation is parsed around, see [technical note 18](technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)),
-  and at least three of the first five effects must render in DIRECTX mode. About 10 minutes.
+  and all 40 effects must render in OPENCL mode (the DIRECTX mode is not checked: it dies after the first
+  few renders of a session on this stack, see technical note 18). About 15 minutes.
 - `run_ae_plugins_test.sh` is the compatibility check for third-party plugins: it reads
   `app.effects`, keeps every effect whose match name is not Adobe's (`ADBE ...`), applies each one
   to a layer over a test pattern, and renders frame 0. It reports the number of third-party effects

@@ -9,6 +9,20 @@
  * and the Advanced 3D renderer falls back to Classic 3D. Sharing actual
  * D3D11 resources with OpenCL (clCreateFromD3D11KhrMemory etc.) is not
  * attempted: those entry points report CL_INVALID_OPERATION.
+ *
+ * Two more things the proxy fixes, both measured on an RX 6700 XT:
+ * clCreateProgramWithSource prepends a diagnostic pragma to a copy of the
+ * source - ROCm's LLVM frontend promotes -Wincompatible-pointer-types to an
+ * error in GPUFoundation's embedded Memory.cl transfer kernels (the Windows
+ * AMD driver warns), and without those kernels no OPENCL frame is produced
+ * at all; the -Wno-* spellings cannot be used because ROCm's option parser
+ * rejects them outright (instant CL_INVALID_PROGRAM_EXECUTABLE). And
+ * clCreateContext/clBuildProgram substitute this process's own AMD device
+ * for single-device lists: the DisplaySurface preload manager builds with
+ * device handles read from the GPUSniffer shared-memory struct, handles
+ * minted in the sniffer subprocess, which ROCm rejects instantly here.
+ * Failures of the build/enqueue/context calls are logged (with the compiler
+ * build log) to aegnux_opencl_shim.log next to this DLL; diagnostics only.
  */
 #include <windows.h>
 #include <stdio.h>
@@ -317,7 +331,9 @@ static cl_int (CL_API_CALL *real_clEnqueueNDRangeKernel)(cl_command_queue q, cl_
 cl_int CL_API_CALL clEnqueueNDRangeKernel(cl_command_queue q, cl_kernel k, cl_uint dim, const size_t *go, const size_t *gl, const size_t *lo, cl_uint nw, const cl_event *wait, cl_event *ev) {
     if (!real_clEnqueueNDRangeKernel) real_clEnqueueNDRangeKernel = (cl_int (CL_API_CALL *)(cl_command_queue q, cl_kernel k, cl_uint dim, const size_t *go, const size_t *gl, const size_t *lo, cl_uint nw, const cl_event *wait, cl_event *ev))resolve_real("clEnqueueNDRangeKernel");
     if (!real_clEnqueueNDRangeKernel) return CL_INVALID_OPERATION;
-    return real_clEnqueueNDRangeKernel(q, k, dim, go, gl, lo, nw, wait, ev);
+    { cl_int _e = real_clEnqueueNDRangeKernel(q, k, dim, go, gl, lo, nw, wait, ev);
+      if (_e != CL_SUCCESS) { char _b[160]; wsprintfA(_b, "clEnqueueNDRangeKernel FAILED err=%d", _e); shim_log(_b); }
+      return _e; }
 }
 static cl_int (CL_API_CALL *real_clEnqueueTask)(cl_command_queue q, cl_kernel k, cl_uint nw, const cl_event *wait, cl_event *ev) = NULL;
 cl_int CL_API_CALL clEnqueueTask(cl_command_queue q, cl_kernel k, cl_uint nw, const cl_event *wait, cl_event *ev) {
@@ -377,13 +393,50 @@ static cl_program (CL_API_CALL *real_clCreateProgramWithSource)(cl_context c, cl
 cl_program CL_API_CALL clCreateProgramWithSource(cl_context c, cl_uint n, const char **src, const size_t *len, cl_int *err) {
     if (!real_clCreateProgramWithSource) real_clCreateProgramWithSource = (cl_program (CL_API_CALL *)(cl_context c, cl_uint n, const char **src, const size_t *len, cl_int *err))resolve_real("clCreateProgramWithSource");
     if (!real_clCreateProgramWithSource) return NULL;
-    return real_clCreateProgramWithSource(c, n, src, len, err);
+    { /* ROCm's frontend promotes -Wincompatible-pointer-types to an error in
+       * GPUFoundation's embedded kernel sources (Memory.cl casts its generic
+       * inSrc buffer to a typed buffer per reader); the Windows AMD driver warns.
+       * The -Wno-* spellings are rejected by ROCm's option parser outright
+       * (instant CL_INVALID_PROGRAM_EXECUTABLE), but the diagnostic pragma is
+       * accepted. Prepend it to a private copy of the first source string. */
+      const char **use_src = src;
+      const size_t *use_len = len;
+      char **patched = NULL;
+      size_t *patched_len = NULL;
+      static const char PRAGMA[] = "#pragma clang diagnostic ignored \"-Wincompatible-pointer-types\"\n";
+      if (src && n > 0 && src[0] && !strstr(src[0], "Wincompatible-pointer-types")) {
+          patched = (char **)calloc(n, sizeof(char *));
+          patched_len = (size_t *)calloc(n, sizeof(size_t));
+          if (patched && patched_len) {
+              int ok = 1;
+              for (cl_uint i = 0; i < n && ok; i++) {
+                  const char *one = src[i] ? src[i] : "";
+                  size_t one_len = len ? len[i] : strlen(one);
+                  size_t add = (i == 0) ? sizeof(PRAGMA) - 1 : 0;
+                  patched[i] = (char *)malloc(one_len + add + 1);
+                  if (!patched[i]) { ok = 0; break; }
+                  char *dst = patched[i];
+                  if (add) { memcpy(dst, PRAGMA, add); dst += add; }
+                  memcpy(dst, one, one_len); dst += one_len; *dst = 0;
+                  patched_len[i] = (size_t)(dst - patched[i]);
+              }
+              if (ok) { use_src = (const char **)patched; use_len = patched_len; }
+              else { for (cl_uint i = 0; i < n; i++) free(patched[i]); }
+          }
+      }
+      cl_program _pr = real_clCreateProgramWithSource(c, n, use_src, use_len, err);
+      if (patched) { for (cl_uint i = 0; i < n; i++) free(patched[i]); free(patched); free(patched_len); }
+      return _pr; }
 }
 static cl_program (CL_API_CALL *real_clCreateProgramWithBinary)(cl_context c, cl_uint n, const cl_device_id *devs, const size_t *len, const unsigned char **bin, cl_int *status, cl_int *err) = NULL;
 cl_program CL_API_CALL clCreateProgramWithBinary(cl_context c, cl_uint n, const cl_device_id *devs, const size_t *len, const unsigned char **bin, cl_int *status, cl_int *err) {
     if (!real_clCreateProgramWithBinary) real_clCreateProgramWithBinary = (cl_program (CL_API_CALL *)(cl_context c, cl_uint n, const cl_device_id *devs, const size_t *len, const unsigned char **bin, cl_int *status, cl_int *err))resolve_real("clCreateProgramWithBinary");
     if (!real_clCreateProgramWithBinary) return NULL;
-    return real_clCreateProgramWithBinary(c, n, devs, len, bin, status, err);
+    { cl_program _pr = real_clCreateProgramWithBinary(c, n, devs, len, bin, status, err);
+      if (!_pr || (err && *err != CL_SUCCESS) || (status && n && status[0] != CL_SUCCESS)) {
+          char _b[256]; wsprintfA(_b, "clCreateProgramWithBinary FAILED err=%d status0=%d ndev=%u len0=%u", err ? *err : 9999, status ? status[0] : 9999, n, (len && n) ? (unsigned)len[0] : 0); shim_log(_b);
+      }
+      return _pr; }
 }
 static cl_int (CL_API_CALL *real_clRetainProgram)(cl_program p) = NULL;
 cl_int CL_API_CALL clRetainProgram(cl_program p) {
@@ -397,11 +450,81 @@ cl_int CL_API_CALL clReleaseProgram(cl_program p) {
     if (!real_clReleaseProgram) return CL_INVALID_OPERATION;
     return real_clReleaseProgram(p);
 }
+
+/* The DisplaySurface preload manager builds programs in the AfterFX process using device
+ * handles it read from the GPUSniffer shared-memory struct - handles minted in the
+ * sniffer subprocess, meaningless here, and ROCm rejects every such build instantly
+ * (CL_INVALID_PROGRAM_EXECUTABLE). Substitute this process's own AMD GPU device for
+ * single-device build lists so preload builds (and their source fallback) really run. */
+static cl_int (CL_API_CALL *real_clGetPlatformInfo)(cl_platform_id, cl_platform_info, size_t, void *, size_t *);
+static cl_int (CL_API_CALL *real_clGetDeviceInfo)(cl_device_id, cl_device_info, size_t, void *, size_t *);
+typedef cl_int (CL_API_CALL *shim_pfn_GetPlatformIDs)(cl_uint, cl_platform_id *, cl_uint *);
+typedef cl_int (CL_API_CALL *shim_pfn_GetDeviceIDs)(cl_platform_id, cl_device_type, cl_uint, cl_device_id *, cl_uint *);
+typedef cl_int (CL_API_CALL *shim_pfn_GetPlatformInfo)(cl_platform_id, cl_platform_info, size_t, void *, size_t *);
+typedef cl_int (CL_API_CALL *shim_pfn_GetDeviceInfo)(cl_device_id, cl_device_info, size_t, void *, size_t *);
+static cl_device_id g_local_dev = NULL;
+static int g_local_dev_tried = 0;
+static cl_device_id local_amd_device(void) {
+    if (g_local_dev_tried) return g_local_dev;
+    g_local_dev_tried = 1;
+    if (!real_clGetPlatformIDs) real_clGetPlatformIDs = (shim_pfn_GetPlatformIDs)resolve_real("clGetPlatformIDs");
+    if (!real_clGetDeviceIDs) real_clGetDeviceIDs = (shim_pfn_GetDeviceIDs)resolve_real("clGetDeviceIDs");
+    if (!real_clGetPlatformInfo) real_clGetPlatformInfo = (shim_pfn_GetPlatformInfo)resolve_real("clGetPlatformInfo");
+    if (!real_clGetDeviceInfo) real_clGetDeviceInfo = (shim_pfn_GetDeviceInfo)resolve_real("clGetDeviceInfo");
+    if (!real_clGetPlatformIDs || !real_clGetDeviceIDs) return NULL;
+    cl_uint np = 0;
+    if (real_clGetPlatformIDs(0, NULL, &np) != CL_SUCCESS || np == 0) return NULL;
+    cl_platform_id *plats = (cl_platform_id *)malloc(np * sizeof(cl_platform_id));
+    if (!plats) return NULL;
+    real_clGetPlatformIDs(np, plats, NULL);
+    for (cl_uint i = 0; i < np && !g_local_dev; i++) {
+        char pname[256] = "";
+        if (real_clGetPlatformInfo) real_clGetPlatformInfo(plats[i], CL_PLATFORM_NAME, sizeof(pname), pname, NULL);
+        cl_uint nd = 0;
+        if (real_clGetDeviceIDs(plats[i], CL_DEVICE_TYPE_GPU, 0, NULL, &nd) != CL_SUCCESS || nd == 0) continue;
+        cl_device_id *all = (cl_device_id *)malloc(nd * sizeof(cl_device_id));
+        if (!all) continue;
+        real_clGetDeviceIDs(plats[i], CL_DEVICE_TYPE_GPU, nd, all, NULL);
+        for (cl_uint j = 0; j < nd; j++) {
+            char vendor[256] = "";
+            if (real_clGetDeviceInfo) real_clGetDeviceInfo(all[j], CL_DEVICE_VENDOR, sizeof(vendor), vendor, NULL);
+            if (strstr(vendor, "Advanced Micro Devices") || strstr(pname, "AMD")) { g_local_dev = all[j]; break; }
+        }
+        free(all);
+    }
+    free(plats);
+    if (g_local_dev) shim_log("local AMD device substituted into build device lists");
+    return g_local_dev;
+}
 static cl_int (CL_API_CALL *real_clBuildProgram)(cl_program p, cl_uint n, const cl_device_id *devs, const char *opts, void (CL_CALLBACK *cb)(cl_program, void *), void *ud) = NULL;
 cl_int CL_API_CALL clBuildProgram(cl_program p, cl_uint n, const cl_device_id *devs, const char *opts, void (CL_CALLBACK *cb)(cl_program, void *), void *ud) {
     if (!real_clBuildProgram) real_clBuildProgram = (cl_int (CL_API_CALL *)(cl_program p, cl_uint n, const cl_device_id *devs, const char *opts, void (CL_CALLBACK *cb)(cl_program, void *), void *ud))resolve_real("clBuildProgram");
     if (!real_clBuildProgram) return CL_INVALID_OPERATION;
-    return real_clBuildProgram(p, n, devs, opts, cb, ud);
+    { cl_int _e;
+      { static __thread cl_device_id _one[1];
+        if (n >= 1 && devs) { cl_device_id _local = local_amd_device(); if (_local) { _one[0] = _local; devs = _one; if (n != 1) { char _b[128]; wsprintfA(_b, "build devs substituted n=%u->1", n); shim_log(_b); } n = 1; } } }
+      /* No build-option changes: ROCm rejects -Wno-* tokens instantly
+       * (CL_INVALID_PROGRAM_EXECUTABLE on every build), which is exactly the
+       * failure the token-appending version of this shim caused. AE's own
+       * options build fine on ROCm for both its binaries and its sources. */
+      _e = real_clBuildProgram(p, n, devs, opts, cb, ud);
+      if (_e != CL_SUCCESS) {
+          char _b[256]; wsprintfA(_b, "clBuildProgram FAILED err=%d opts=%.80s", _e, opts ? opts : "(null)"); shim_log(_b);
+          static cl_int (CL_API_CALL *real_gbi)(cl_program, cl_device_id, cl_program_build_info, size_t, void *, size_t *) = NULL;
+          if (!real_gbi) { static int _tried = 0; if (!_tried) { _tried = 1; real_gbi = (cl_int (CL_API_CALL *)(cl_program, cl_device_id, cl_program_build_info, size_t, void *, size_t *))resolve_real("clGetProgramBuildInfo"); } }
+          if (real_gbi) {
+              cl_uint _nd = n ? n : 1;
+              for (cl_uint _i = 0; _i < _nd; _i++) {
+                  cl_device_id _d = (devs && n) ? devs[_i] : NULL;
+                  size_t _len = 0;
+                  if (_d && real_gbi(p, _d, CL_PROGRAM_BUILD_LOG, 0, NULL, &_len) == CL_SUCCESS && _len > 0 && _len < 30000) {
+                      char *_log = (char *)malloc(_len + 1);
+                      if (_log) { if (real_gbi(p, _d, CL_PROGRAM_BUILD_LOG, _len, _log, NULL) == CL_SUCCESS) { _log[_len] = 0; shim_log(_log); } free(_log); }
+                  }
+              }
+          }
+      }
+      return _e; }
 }
 static cl_int (CL_API_CALL *real_clUnloadCompiler)(void) = NULL;
 cl_int CL_API_CALL clUnloadCompiler(void) {
@@ -485,7 +608,9 @@ static cl_int (CL_API_CALL *real_clWaitForEvents)(cl_uint n, const cl_event *evs
 cl_int CL_API_CALL clWaitForEvents(cl_uint n, const cl_event *evs) {
     if (!real_clWaitForEvents) real_clWaitForEvents = (cl_int (CL_API_CALL *)(cl_uint n, const cl_event *evs))resolve_real("clWaitForEvents");
     if (!real_clWaitForEvents) return CL_INVALID_OPERATION;
-    return real_clWaitForEvents(n, evs);
+    { cl_int _e = real_clWaitForEvents(n, evs);
+      if (_e != CL_SUCCESS) { char _b[160]; wsprintfA(_b, "clWaitForEvents FAILED err=%d", _e); shim_log(_b); }
+      return _e; }
 }
 static cl_int (CL_API_CALL *real_clGetEventProfilingInfo)(cl_event e, cl_profiling_info q, size_t sz, void *v, size_t *r) = NULL;
 cl_int CL_API_CALL clGetEventProfilingInfo(cl_event e, cl_profiling_info q, size_t sz, void *v, size_t *r) {
@@ -503,7 +628,9 @@ static cl_int (CL_API_CALL *real_clFinish)(cl_command_queue q) = NULL;
 cl_int CL_API_CALL clFinish(cl_command_queue q) {
     if (!real_clFinish) real_clFinish = (cl_int (CL_API_CALL *)(cl_command_queue q))resolve_real("clFinish");
     if (!real_clFinish) return CL_INVALID_OPERATION;
-    return real_clFinish(q);
+    { cl_int _e = real_clFinish(q);
+      if (_e != CL_SUCCESS) { char _b[160]; wsprintfA(_b, "clFinish FAILED err=%d", _e); shim_log(_b); }
+      return _e; }
 }
 static cl_int (CL_API_CALL *real_clReleaseDevice)(cl_device_id d) = NULL;
 cl_int CL_API_CALL clReleaseDevice(cl_device_id d) {
@@ -571,6 +698,8 @@ cl_context CL_API_CALL clCreateContext(const cl_context_properties *props, cl_ui
     if (!real_clCreateContext)
         real_clCreateContext = (cl_context (CL_API_CALL *)(const cl_context_properties *, cl_uint, const cl_device_id *, ctx_cb, void *, cl_int *))resolve_real("clCreateContext");
     if (!real_clCreateContext) { if (err) *err = CL_INVALID_OPERATION; return NULL; }
+    { static __thread cl_device_id _one_ctx[1];
+      if (ndev >= 1 && devs) { cl_device_id _local = local_amd_device(); if (_local) { _one_ctx[0] = _local; devs = _one_ctx; if (ndev != 1) { char _b[128]; wsprintfA(_b, "clCreateContext devs substituted n=%u->1", ndev); shim_log(_b); } ndev = 1; } } }
     if (props) {
         cl_context_properties clean[64];
         cl_uint out = 0, dropped = 0;
@@ -581,7 +710,9 @@ cl_context CL_API_CALL clCreateContext(const cl_context_properties *props, cl_ui
         }
         clean[out] = 0;
         if (dropped) shim_log("clCreateContext: stripped CL_CONTEXT_D3D11_DEVICE_KHR");
-        return real_clCreateContext(dropped ? clean : props, ndev, devs, cb, ud, err);
+        { cl_context _ctx = real_clCreateContext(dropped ? clean : props, ndev, devs, cb, ud, err);
+          { char _b[160]; wsprintfA(_b, "clCreateContext result err=%d ndev=%u", err ? *err : 9999, ndev); shim_log(_b); }
+          return _ctx; }
     }
     return real_clCreateContext(props, ndev, devs, cb, ud, err);
 }
