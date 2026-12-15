@@ -65,8 +65,9 @@ skipped when you run it again. Options: `./install.sh --help`. Update: `git pull
 | Cinema 4D renderer | Does not work |
 
 Verified on Ubuntu 24.04, Debian 13, Fedora 44, Arch Linux and openSUSE Tumbleweed, with Wine TkG
-staging 11.12, DXVK 3.0.1, vkd3d-proton 3.0.1 and Mesa 25.2.8. What was tested, and how:
-[docs/tests.md](docs/tests.md).
+staging 11.12, DXVK 3.0.1, vkd3d-proton 3.0.1 and Mesa 25.2.8. The host-driver route was verified on bare
+AMD hardware (CachyOS, Radeon RX 6700 XT, Mesa 26.3.2; [technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)).
+What was tested, and how: [docs/tests.md](docs/tests.md).
 
 The Wine runner is the newest Wine TkG staging build of [Kron4ek/Wine-Builds](https://github.com/Kron4ek/Wine-Builds):
 `install.sh` looks it up on GitHub every time it runs and checks the download against the SHA-256 that GitHub publishes
@@ -165,6 +166,28 @@ After Effects 2024 under Wine on an X11 desktop (Openbox on a private X server) 
 *KDE Plasma 5.27 on Wayland (KWin, XWayland): an "Aurora" composition made of gradient ramps, fractal
 noise and a blur. Konsole shows `echo $XDG_SESSION_TYPE` (wayland) and fastfetch.*
 
+### AMD Radeon (measured on an RX 6700 XT)
+
+After Effects 2024 (24.6.2) on CachyOS Linux, Radeon RX 6700 XT (Mesa RADV/radeonsi, ROCm OpenCL),
+Hyprland/Wayland through XWayland, Wine TkG 11.12 — the Advanced 3D renderer included
+([technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)):
+
+![After Effects 2024 on AMD Radeon RX 6700 XT: the viewer test composition in the Composition panel](docs/screenshots/amd-after-effects-viewer.png)
+
+*The Composition panel (viewer test frame, Xvfb).*
+
+![Extruded 3D text rendered by the Advanced 3D (Calder) renderer on an AMD Radeon RX 6700 XT](docs/screenshots/amd-advanced3d-text.png)
+
+*Advanced 3D extruded text (scene test frame).*
+
+![An Environment-light shadow from the Advanced 3D scene test on AMD](docs/screenshots/amd-advanced3d-shadow.png)
+
+*Advanced 3D Environment-light shadow (scene test frame).*
+
+![Terminal output on the AMD test machine: lspci and Vulkan/OpenCL device lines for the Radeon RX 6700 XT, the OpenCL (AMD) section of scripts/doctor.sh, the GPUSniffer result and the viewer test PASS line](docs/screenshots/amd-terminal-proof.png)
+
+*The same machine, from the terminal: GPU and driver lines, `doctor.sh` (AMD sections), GPUSniffer result 801 and the viewer test PASS.*
+
 ## FAQ
 
 ### Does Adobe After Effects run on Linux?
@@ -227,8 +250,10 @@ dnf, pacman, zypper) but were not verified.
 The five verification runs used one NVIDIA GPU that the system reaches through Direct3D 12, with
 Mesa's Dozen (dzn) Vulkan driver and the patches in [`patches/`](patches). On a machine with a native
 driver the installer takes another route: it skips dzn and the Mesa packages and uses the host's Vulkan
-and OpenGL drivers and `libcuda`. That route is implemented but has not been run on bare hardware
-yet. Reports are welcome; attach the output of `scripts/doctor.sh`.
+and OpenGL drivers and `libcuda`. That route has been run on bare AMD hardware (Radeon RX 6700 XT,
+host-driver route with the ROCm OpenCL shim; [technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)
+and the screenshots under [AMD Radeon](#amd-radeon-measured-on-an-rx-6700-xt)); on bare NVIDIA hardware it is still
+untested. Reports are welcome; attach the output of `scripts/doctor.sh`.
 
 ### Which After Effects versions work?
 
