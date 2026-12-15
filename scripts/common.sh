@@ -9,7 +9,7 @@
 
 AEGNUX_CONFIG="${AEGNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/aegnux/aegnux.conf}"
 # Keys read from the config file. Other lines are ignored; doctor.sh reports them.
-AEGNUX_CONFIG_KEYS="AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_OPENCL AEGNUX_FORCE_DIRECTX_COMPUTE AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES AEGNUX_WINE_VERSION WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
+AEGNUX_CONFIG_KEYS="AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_OPENCL AEGNUX_FORCE_DIRECTX_COMPUTE AEGNUX_VIRTUAL_DESKTOP AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES AEGNUX_WINE_VERSION WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
 if [ -f "$AEGNUX_CONFIG" ]; then
     while IFS= read -r _aegnux_line || [ -n "$_aegnux_line" ]; do
         _aegnux_line=${_aegnux_line%$'\r'}
@@ -149,6 +149,37 @@ aegnux_series_hash() {
 #   AEGNUX_WAYLAND=auto (default)  x11 when DISPLAY is set, wayland when only WAYLAND_DISPLAY is set
 #   AEGNUX_WAYLAND=0               always x11
 #   AEGNUX_WAYLAND=1               always wayland (experimental)
+# The Wine virtual desktop size to launch After Effects in ("1920x1080"), or empty for a plain window.
+# On Hyprland a context menu is a managed top-level window, and the moment it maps Hyprland drops the
+# main window's fullscreen state (measured: fullscreen>>1, then openwindow for the popup and
+# fullscreen>>0 in the same millisecond). Inside a Wine virtual desktop the popup never becomes a
+# compositor window, so fullscreen survives right-clicks and menus sit at the requested position.
+# AEGNUX_VIRTUAL_DESKTOP=0 turns it off, "WxH" forces that size, "1" forces it on (1920x1080 unless
+# hyprctl reports the focused monitor). Unset: on only in a Hyprland session
+# (HYPRLAND_INSTANCE_SIGNATURE set), where the measured failure occurs.
+aegnux_virtual_desktop() {
+    case "${AEGNUX_VIRTUAL_DESKTOP:-auto}" in
+        0|off|none) return 0 ;;
+        *x*) echo "${AEGNUX_VIRTUAL_DESKTOP}" ;;
+        *)
+            if [ "${AEGNUX_VIRTUAL_DESKTOP:-auto}" = 1 ] || [ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" ]; then
+                local wh=""
+                if command -v hyprctl > /dev/null 2>&1; then
+                    wh=$(hyprctl monitors -j 2>/dev/null | python3 -c "
+import json, sys
+try:
+    ms = [m for m in json.load(sys.stdin) if m.get('focused')] or []
+    if ms: print('%dx%d' % (ms[0]['width'], ms[0]['height']))
+except Exception:
+    pass
+" 2>/dev/null)
+                fi
+                echo "${wh:-1920x1080}"
+            fi
+            ;;
+    esac
+}
+
 aegnux_wine_driver() {
     case "${AEGNUX_WAYLAND:-auto}" in
         1|wayland) echo wayland ;;

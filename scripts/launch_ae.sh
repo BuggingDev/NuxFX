@@ -66,7 +66,17 @@ mkdir -p "$LOGD"
 echo "$LOGD" > "$AEGNUX_LOG_DIR/LATEST"
 cd "$AE_DIR"
 
-if [ "$SECS" -gt 0 ]; then
+VD_SIZE=$(aegnux_virtual_desktop)
+if [ -n "$VD_SIZE" ]; then
+    # Wine virtual desktop: popup menus stay inside Wine's desktop window instead of becoming
+    # compositor windows (on Hyprland each popup used to end the main window's fullscreen).
+    echo "Launching in a Wine virtual desktop ($VD_SIZE); AEGNUX_VIRTUAL_DESKTOP=0 turns this off"
+    if [ "$SECS" -gt 0 ]; then
+        timeout -s TERM "$SECS" wine explorer /desktop=AfterEffects,"$VD_SIZE" AfterFX.exe > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
+    else
+        wine explorer /desktop=AfterEffects,"$VD_SIZE" AfterFX.exe > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
+    fi
+elif [ "$SECS" -gt 0 ]; then
     timeout -s TERM "$SECS" wine AfterFX.exe > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
 else
     wine AfterFX.exe > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
