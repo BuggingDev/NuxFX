@@ -172,9 +172,9 @@ After Effects 2024 (24.6.2) on CachyOS Linux, Radeon RX 6700 XT (Mesa RADV/radeo
 Hyprland/Wayland through XWayland, Wine TkG 11.12 — the Advanced 3D renderer included
 ([technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)):
 
-![After Effects 2024 on AMD Radeon RX 6700 XT: the viewer test composition in the Composition panel](docs/screenshots/amd-after-effects-viewer.png)
+![After Effects 2024 on AMD Radeon RX 6700 XT: two tilted 3D solids in the Composition panel, Advanced 3D renderer selected, timeline and layers below](docs/screenshots/amd-after-effects-advanced3d.png)
 
-*The Composition panel (viewer test frame, Xvfb).*
+*Full After Effects window on the RX 6700 XT: an Advanced 3D composition (tilted solids, Active Camera) in the Composition panel (Xvfb capture).*
 
 ![Extruded 3D text rendered by the Advanced 3D (Calder) renderer on an AMD Radeon RX 6700 XT](docs/screenshots/amd-advanced3d-text.png)
 
