@@ -90,7 +90,8 @@ if [ -x "$WINE_BIN_DIR/wine" ]; then
         WANT=$(aegnux_wine_release | cut -d' ' -f1); WHY="the newest Wine TkG staging build"
     fi
     case "$RUNNER_V" in
-        "wine-$WANT."*|"wine-$WANT "*) ok "Wine runner: $RUNNER_V ($WHY)" ;;
+        # "wine --version" writes a release candidate without the hyphen (wine-12.0rc2 for the release 12.0-rc2)
+        "wine-$WANT."*|"wine-$WANT "*|"wine-${WANT/-rc/rc}."*|"wine-${WANT/-rc/rc} "*) ok "Wine runner: $RUNNER_V ($WHY)" ;;
         *) if [ -z "$WANT" ]; then
                ok "Wine runner: $RUNNER_V (GitHub could not be asked for the newest build; tested: $AEGNUX_WINE_TESTED)"
            else

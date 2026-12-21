@@ -358,7 +358,7 @@ ask_yn "Start the installation?" y || { say "cancelled"; exit 1; }
 mkdir -p "$AEGNUX_HOME/downloads" "$AEGNUX_LOG_DIR"
 LOG="$AEGNUX_LOG_DIR/install_$(date +%Y%m%d_%H%M%S).log"
 say "  log: $LOG"
-STEP=0; TOTAL=15
+STEP=0; TOTAL=16
 step() { STEP=$((STEP + 1)); head1 "[$STEP/$TOTAL] $*"; }
 # run DESCRIPTION CMD...: output goes to the log; on failure the tail is shown
 run() {
@@ -547,7 +547,8 @@ step "Wine runner"
 RUNNER_V=""
 RUNNER_UPDATED=0
 [ -x "$WINE_BIN_DIR/wine" ] && RUNNER_V=$("$WINE_BIN_DIR/wine" --version 2> /dev/null)
-case "$RUNNER_V" in "wine-$WINE_VER."*|"wine-$WINE_VER "*) RUNNER_OK=1 ;; *) RUNNER_OK=0 ;; esac
+# "wine --version" writes a release candidate without the hyphen (wine-12.0rc2 for the release 12.0-rc2)
+case "$RUNNER_V" in "wine-$WINE_VER."*|"wine-$WINE_VER "*|"wine-${WINE_VER/-rc/rc}."*|"wine-${WINE_VER/-rc/rc} "*) RUNNER_OK=1 ;; *) RUNNER_OK=0 ;; esac
 if [ -n "$RUNNER_V" ] && [ "$RUNNER_OK" = 0 ] && [ "$WINE_BIN_DIR" != "$AEGNUX_HOME/runner/bin" ]; then
     note "the runner in $WINE_BIN_DIR (WINE_BIN_DIR) is $RUNNER_V and is kept; $WINE_HOW is $WINE_VER"
 elif [ "$RUNNER_OK" = 1 ] && [ "$FORCE" = 0 ]; then
@@ -669,6 +670,14 @@ prefix_complete() {
 }
 
 step "Wine prefix"
+# A ucrtbase.dll in system32 that is neither Wine's nor a complete DLL (an earlier version of this installer could leave
+# one, see the step "C runtime of After Effects 2027") stops every Wine program, wineboot included, so it is replaced by
+# Wine's own before anything here starts Wine.
+UCRT_DST="$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"
+ucrt_damaged() { [ -f "$UCRT_DST" ] && ! grep -aq "Wine builtin DLL" "$UCRT_DST" && ! aegnux_pe64_ok "$UCRT_DST"; }
+if ucrt_damaged; then
+    run "replacing the damaged ucrtbase.dll in the prefix by Wine's own" install -m 644 "$WINE_BIN_DIR/../lib/wine/x86_64-windows/ucrtbase.dll" "$UCRT_DST"
+fi
 if prefix_complete && [ "$FORCE" = 0 ]; then
     good "found: $WINEPREFIX"
     # A new runner updates the prefix at its first start anyway; done here, the first start of After Effects does not
@@ -843,16 +852,16 @@ step "C runtime of After Effects 2027"
 # The file is checked before and after the copy (aegnux_pe64_ok): a damaged copy in system32 stops every Wine program
 # with "error c000012f", Wine's own included, whatever the override says. When the file in Windows/System32 cannot be
 # read whole, other copies on the same Windows installation are tried (the component store, programs that ship one).
-UCRT_DST="$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"
 ucrt_sources() { # WINDOWS_ROOT: copies of ucrtbase.dll, the one of System32 first
     [ -n "$1" ] || return 0
     printf '%s\n' "$1/Windows/System32/ucrtbase.dll"
     ls -d "$1"/Windows/WinSxS/amd64_microsoft-windows-ucrt_*/ucrtbase.dll 2> /dev/null | sort -rV
     find "$1/Program Files" "$1/Program Files (x86)" -maxdepth 3 -iname ucrtbase.dll 2> /dev/null | sort
 }
-# dd and not cp or install: those two copy with copy_file_range() or skip what the file system reports as holes, and for
-# a compressed file on an NTFS partition (Windows compresses its system files on some installations) the result was a
-# file of the right size without the DLL in it, although reading the file gives the right bytes (sha256sum matched).
+# dd and not cp or install: those two ask the file system where the file has data (SEEK_DATA), and the kernel's ntfs3
+# driver (Linux 7.0 and newer, until the fix "fs/ntfs3: fix SEEK_DATA/SEEK_HOLE for WOF compressed and dedup files")
+# answers "nowhere" for a file that Windows stores with its system compression (CompactOS). The copy is then a file of
+# the right size full of zeros, although reading the file gives the right bytes (sha256sum matches). dd only reads.
 copy_ucrtbase() { # SRC: copy by reading, check the copy, then put it in place
     rm -f "$UCRT_DST.new"
     dd if="$1" of="$UCRT_DST.new" bs=1M status=none && aegnux_pe64_ok "$UCRT_DST.new" && chmod 644 "$UCRT_DST.new" \
@@ -870,6 +879,11 @@ else
         done
     fi
     UCRT_SRC=""
+    # The override comes first, and the file only when no Wine program runs any more: after a prefix update
+    # (wineboot -u) the next start of Wine writes Wine's own ucrtbase.dll once more (the file was in use during the
+    # update, so its replacement waits for that start), which would undo a copy made before it.
+    run "loading ucrtbase.dll of system32 for AfterFX.exe" wine reg add 'HKCU\Software\Wine\AppDefaults\AfterFX.exe\DllOverrides' /v ucrtbase /d "native,builtin" /f
+    settle
     if [ -f "$UCRT_DST" ] && ! grep -aq "Wine builtin DLL" "$UCRT_DST" && aegnux_pe64_ok "$UCRT_DST" && [ "$FORCE" = 0 ]; then
         good "found: $UCRT_DST"
     else
@@ -880,15 +894,10 @@ else
         done < <(ucrt_sources "${WIN_ROOT:-}")
         if [ -n "$UCRT_SRC" ]; then
             good "copied to the prefix: $UCRT_SRC"
-        elif [ -f "$UCRT_DST" ] && ! grep -aq "Wine builtin DLL" "$UCRT_DST" && ! aegnux_pe64_ok "$UCRT_DST"; then
-            # a damaged copy of an earlier run: Wine starts again with its own file, taken from the runner
-            run "replacing the damaged ucrtbase.dll in the prefix by Wine's own" install -m 644 "$WINE_BIN_DIR/../lib/wine/x86_64-windows/ucrtbase.dll" "$UCRT_DST"
-            note "After Effects 2027 needs a complete ucrtbase.dll of a Windows installation; none was found (--windows DIR). If Windows is hibernated or uses Fast Startup, shut it down fully and mount the partition again"
         else
             note "After Effects 2027 needs the ucrtbase.dll of your Windows installation (Windows/System32); run again with --windows DIR"
         fi
     fi
-    run "loading it for AfterFX.exe" wine reg add 'HKCU\Software\Wine\AppDefaults\AfterFX.exe\DllOverrides' /v ucrtbase /d "native,builtin" /f
 fi
 
 step "Plugins and extensions"
