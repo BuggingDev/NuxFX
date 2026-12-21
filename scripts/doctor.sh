@@ -139,7 +139,9 @@ if [ -f "$AE_DIR/AfterFX.exe" ]; then
     case "$(aegnux_ae_version | cut -d. -f1)" in
         2[7-9]|[3-9][0-9])
             UCRT="$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"
-            if [ -f "$UCRT" ] && ! grep -aq "Wine builtin DLL" "$UCRT" \
+            if [ -f "$UCRT" ] && ! grep -aq "Wine builtin DLL" "$UCRT" && ! aegnux_pe64_ok "$UCRT"; then
+                fail "C runtime: the ucrtbase.dll in the prefix (system32) is not a complete x86-64 DLL (a damaged copy from the Windows partition): every Wine program stops with \"error c000012f\"; run ./install.sh --windows DIR, which replaces or removes it"
+            elif [ -f "$UCRT" ] && ! grep -aq "Wine builtin DLL" "$UCRT" \
                && grep -q '"ucrtbase"="native' "$WINEPREFIX/user.reg" 2> /dev/null; then
                 ok "C runtime: Microsoft's ucrtbase.dll is in the prefix and loaded for AfterFX.exe"
             else

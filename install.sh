@@ -840,7 +840,22 @@ step "C runtime of After Effects 2027"
 # of an API set from system32 only (find_apiset_dll() in ntdll), so a copy next to AfterFX.exe is never loaded. The
 # override is set for AfterFX.exe only, so Wine's own programs keep Wine's ucrtbase.dll; wineboot -u (after a runner
 # update) does not replace a file that is not one of Wine's.
+# The file is checked before and after the copy (aegnux_pe64_ok): a damaged copy in system32 stops every Wine program
+# with "error c000012f", Wine's own included, whatever the override says. When the file in Windows/System32 cannot be
+# read whole, other copies on the same Windows installation are tried (the component store, programs that ship one).
 UCRT_DST="$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"
+ucrt_sources() { # WINDOWS_ROOT: copies of ucrtbase.dll, the one of System32 first
+    [ -n "$1" ] || return 0
+    printf '%s\n' "$1/Windows/System32/ucrtbase.dll"
+    ls -d "$1"/Windows/WinSxS/amd64_microsoft-windows-ucrt_*/ucrtbase.dll 2> /dev/null | sort -rV
+    find "$1/Program Files" "$1/Program Files (x86)" -maxdepth 3 -iname ucrtbase.dll 2> /dev/null | sort
+}
+copy_ucrtbase() { # SRC: copy, check the copy, then put it in place
+    rm -f "$UCRT_DST.new"
+    cp "$1" "$UCRT_DST.new" && aegnux_pe64_ok "$UCRT_DST.new" && chmod 644 "$UCRT_DST.new" && mv -f "$UCRT_DST.new" "$UCRT_DST" && return 0
+    rm -f "$UCRT_DST.new"
+    return 1
+}
 if [ "$AE_MAJOR" -lt 27 ]; then
     good "not needed for this After Effects version"
 else
@@ -850,13 +865,23 @@ else
             if [ -f "$d/Windows/System32/ucrtbase.dll" ]; then WIN_ROOT=$d; break; fi
         done
     fi
-    UCRT_SRC="${WIN_ROOT:-}/Windows/System32/ucrtbase.dll"
-    if [ -f "$UCRT_DST" ] && ! grep -aq "Wine builtin DLL" "$UCRT_DST" && [ "$FORCE" = 0 ]; then
+    UCRT_SRC=""
+    if [ -f "$UCRT_DST" ] && ! grep -aq "Wine builtin DLL" "$UCRT_DST" && aegnux_pe64_ok "$UCRT_DST" && [ "$FORCE" = 0 ]; then
         good "found: $UCRT_DST"
-    elif [ -f "$UCRT_SRC" ]; then
-        run "copying ucrtbase.dll of the Windows installation to the prefix" install -m 644 "$UCRT_SRC" "$UCRT_DST"
     else
-        note "After Effects 2027 needs the ucrtbase.dll of your Windows installation (Windows/System32); run again with --windows DIR"
+        while IFS= read -r f; do
+            if aegnux_pe64_ok "$f"; then UCRT_SRC=$f; break; fi
+            [ -e "$f" ] && note "not a complete x86-64 DLL as read from the Windows partition, skipped: $f"
+        done < <(ucrt_sources "${WIN_ROOT:-}")
+        if [ -n "$UCRT_SRC" ]; then
+            run "copying $UCRT_SRC to the prefix" copy_ucrtbase "$UCRT_SRC"
+        elif [ -f "$UCRT_DST" ] && ! grep -aq "Wine builtin DLL" "$UCRT_DST" && ! aegnux_pe64_ok "$UCRT_DST"; then
+            # a damaged copy of an earlier run: Wine starts again with its own file, taken from the runner
+            run "replacing the damaged ucrtbase.dll in the prefix by Wine's own" install -m 644 "$WINE_BIN_DIR/../lib/wine/x86_64-windows/ucrtbase.dll" "$UCRT_DST"
+            note "After Effects 2027 needs a complete ucrtbase.dll of a Windows installation; none was found (--windows DIR). If Windows is hibernated or uses Fast Startup, shut it down fully and mount the partition again"
+        else
+            note "After Effects 2027 needs the ucrtbase.dll of your Windows installation (Windows/System32); run again with --windows DIR"
+        fi
     fi
     run "loading it for AfterFX.exe" wine reg add 'HKCU\Software\Wine\AppDefaults\AfterFX.exe\DllOverrides' /v ucrtbase /d "native,builtin" /f
 fi

@@ -311,6 +311,9 @@ wine reg add 'HKCU\Software\Wine\AppDefaults\AfterFX.exe\DllOverrides' /v ucrtba
 The `ucrtbase.dll` goes to `system32`, not next to `AfterFX.exe`: After Effects imports the C runtime through the
 `api-ms-win-crt-*` API sets, and Wine loads their target from `system32` only. Wine's own programs keep Wine's copy
 (the override is for `AfterFX.exe`), and `wineboot -u` leaves the file alone.
+Check the copy before you start Wine (`sha256sum` of both files, or `file`: it must say "PE32+ executable (DLL) x86-64"): a
+damaged copy in `system32` stops every Wine program with "error c000012f" ([troubleshooting.md](troubleshooting.md)).
+`install.sh` does that check by itself.
 
 Third-party `.aex` plugins go to
 `$WINEPREFIX/drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore`; `tests/run_ae_plugins_test.sh`

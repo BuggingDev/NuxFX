@@ -102,6 +102,44 @@ print(best[1], best[2], best[3])
 ' "${1:-}"
 }
 
+# True when FILE is a complete x86-64 Windows DLL: MZ and PE headers, machine x86-64, every section inside the file, and
+# the checksum of the PE header (Microsoft's system files carry one) equal to the one computed over the file. A copy
+# from a Windows partition can be damaged without any error (a file the NTFS driver cannot decompress, a partition of a
+# hibernated Windows): Wine then fails with "error c000012f" for every program, as the file is in system32.
+aegnux_pe64_ok() {
+    [ -f "$1" ] && command -v python3 > /dev/null 2>&1 || return 1
+    python3 -I -c '
+import struct, sys
+try:
+    b = open(sys.argv[1], "rb").read()
+    if b[:2] != b"MZ":
+        sys.exit(1)
+    o = struct.unpack_from("<I", b, 0x3c)[0]
+    if b[o:o + 4] != b"PE\0\0":
+        sys.exit(1)
+    machine, nsec = struct.unpack_from("<HH", b, o + 4)
+    optsize = struct.unpack_from("<H", b, o + 20)[0]
+    if machine != 0x8664 or struct.unpack_from("<H", b, o + 24)[0] != 0x20b:
+        sys.exit(1)
+    for i in range(nsec):
+        rawsize, rawoff = struct.unpack_from("<II", b, o + 24 + optsize + 40 * i + 16)
+        if rawoff + rawsize > len(b):
+            sys.exit(1)
+    want = struct.unpack_from("<I", b, o + 88)[0]
+    if want:
+        data = b[:o + 88] + b"\0\0\0\0" + b[o + 92:]
+        if len(data) % 2:
+            data += b"\0"
+        total = sum(struct.unpack("<%dH" % (len(data) // 2), data))
+        while total >> 16:
+            total = (total & 0xffff) + (total >> 16)
+        if total + len(b) != want:
+            sys.exit(1)
+except (OSError, struct.error):
+    sys.exit(1)
+' "$1" 2> /dev/null
+}
+
 # True on the Direct3D 12 route: the GPU is reachable through Direct3D 12 (/dev/dxg), so Vulkan
 # comes from Mesa's dzn and OpenGL from Mesa's d3d12 driver. False on a host with a native GPU
 # driver (the host-driver route).
