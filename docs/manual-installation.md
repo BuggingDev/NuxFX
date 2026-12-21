@@ -304,14 +304,14 @@ cp -r "$WIN/Program Files/Common Files/Adobe/After Effects/27.0/." \
       "$WINEPREFIX/drive_c/Program Files/Common Files/Adobe/After Effects/27.0/"
 # 3. Microsoft's vcruntime140_1.dll of Visual C++ 14.44 next to AfterFX.exe (the step "C++ exception handling" of install.sh)
 # 4. After Effects 27 only: Microsoft's ucrtbase.dll in the prefix's system32, loaded for AfterFX.exe only
-cp "$WIN/Windows/System32/ucrtbase.dll" "$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"
+dd if="$WIN/Windows/System32/ucrtbase.dll" of="$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll" bs=1M   # not cp, see below
 wine reg add 'HKCU\Software\Wine\AppDefaults\AfterFX.exe\DllOverrides' /v ucrtbase /d "native,builtin" /f
 ```
 
 The `ucrtbase.dll` goes to `system32`, not next to `AfterFX.exe`: After Effects imports the C runtime through the
 `api-ms-win-crt-*` API sets, and Wine loads their target from `system32` only. Wine's own programs keep Wine's copy
 (the override is for `AfterFX.exe`), and `wineboot -u` leaves the file alone.
-Check the copy before you start Wine (`sha256sum` of both files, or `file`: it must say "PE32+ executable (DLL) x86-64"): a
+Copy with `dd`: `cp` can write a file without the DLL in it when Windows compressed the file. Check the copy before you start Wine (`sha256sum` of both files, or `file`: it must say "PE32+ executable (DLL) x86-64"): a
 damaged copy in `system32` stops every Wine program with "error c000012f" ([troubleshooting.md](troubleshooting.md)).
 `install.sh` does that check by itself.
 

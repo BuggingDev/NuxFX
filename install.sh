@@ -850,9 +850,13 @@ ucrt_sources() { # WINDOWS_ROOT: copies of ucrtbase.dll, the one of System32 fir
     ls -d "$1"/Windows/WinSxS/amd64_microsoft-windows-ucrt_*/ucrtbase.dll 2> /dev/null | sort -rV
     find "$1/Program Files" "$1/Program Files (x86)" -maxdepth 3 -iname ucrtbase.dll 2> /dev/null | sort
 }
-copy_ucrtbase() { # SRC: copy, check the copy, then put it in place
+# dd and not cp or install: those two copy with copy_file_range() or skip what the file system reports as holes, and for
+# a compressed file on an NTFS partition (Windows compresses its system files on some installations) the result was a
+# file of the right size without the DLL in it, although reading the file gives the right bytes (sha256sum matched).
+copy_ucrtbase() { # SRC: copy by reading, check the copy, then put it in place
     rm -f "$UCRT_DST.new"
-    cp "$1" "$UCRT_DST.new" && aegnux_pe64_ok "$UCRT_DST.new" && chmod 644 "$UCRT_DST.new" && mv -f "$UCRT_DST.new" "$UCRT_DST" && return 0
+    dd if="$1" of="$UCRT_DST.new" bs=1M status=none && aegnux_pe64_ok "$UCRT_DST.new" && chmod 644 "$UCRT_DST.new" \
+        && mv -f "$UCRT_DST.new" "$UCRT_DST" && return 0
     rm -f "$UCRT_DST.new"
     return 1
 }
@@ -870,11 +874,12 @@ else
         good "found: $UCRT_DST"
     else
         while IFS= read -r f; do
-            if aegnux_pe64_ok "$f"; then UCRT_SRC=$f; break; fi
-            [ -e "$f" ] && note "not a complete x86-64 DLL as read from the Windows partition, skipped: $f"
+            [ -e "$f" ] || continue
+            if aegnux_pe64_ok "$f" && copy_ucrtbase "$f"; then UCRT_SRC=$f; break; fi
+            note "no complete x86-64 DLL could be read from the Windows partition, skipped: $f"
         done < <(ucrt_sources "${WIN_ROOT:-}")
         if [ -n "$UCRT_SRC" ]; then
-            run "copying $UCRT_SRC to the prefix" copy_ucrtbase "$UCRT_SRC"
+            good "copied to the prefix: $UCRT_SRC"
         elif [ -f "$UCRT_DST" ] && ! grep -aq "Wine builtin DLL" "$UCRT_DST" && ! aegnux_pe64_ok "$UCRT_DST"; then
             # a damaged copy of an earlier run: Wine starts again with its own file, taken from the runner
             run "replacing the damaged ucrtbase.dll in the prefix by Wine's own" install -m 644 "$WINE_BIN_DIR/../lib/wine/x86_64-windows/ucrtbase.dll" "$UCRT_DST"
