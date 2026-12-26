@@ -22,6 +22,9 @@ Adobe's licensing: bring your own licensed copy of After Effects 2024, 2026 or 2
 
 *After Effects 2027 (27.0): the Advanced 3D renderer, 1920x1080, with the terminal of the same session (Wine 11.23).*
 
+**Using Premiere Pro too?** [Pair NuxFX with PremiereNux](nuxlink/README.md) to share
+MediaCore effects, turn selected clips into editable layers and send finished renders back.
+
 ## Quick start
 
 ```sh
@@ -78,6 +81,9 @@ when a future build differs. `AEGNUX_WINE_VERSION=11.23 ./install.sh` keeps a fi
 verified with 11.12 and has not run on a newer build yet; `AEGNUX_WINE_VERSION=11.12 ./install.sh` keeps that build.
 
 ### After Effects 2027 (27.0)
+
+For a local AEFT package, see [extracting Support Files from a ZIP](nuxlink/README.md#after-effects-2027-packages).
+
 
 The installer takes the files of After Effects 2027 like those of 2026: with `--windows`, Adobe Desktop Common and the
 machine learning models of Roto Brush (`Common Files/Adobe/After Effects/27.0`, 885 MB), and Microsoft's

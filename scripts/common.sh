@@ -256,11 +256,19 @@ aegnux_ae_roaming() {
 
 # major.minor of the installed AE (the name of its preferences folder, e.g. 24.6),
 # read from AMT/application.xml. Prints nothing if it cannot be found.
-aegnux_ae_version() {
-    local xml="$AE_DIR/AMT/application.xml"
-    if [ -f "$xml" ]; then
-        sed -n 's/.*<Data key="ProductVersion">\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' "$xml" | head -n 1
+aegnux_product_version() {
+    local xml="$1/AMT/application.xml" version
+    [ -f "$xml" ] || return 0
+    version=$(sed -n 's/.*<Data key="ProductVersion">\([0-9][0-9.]*\).*/\1/p' "$xml" | head -n 1)
+    # The AEFT payload has a BridgeTalk specifier before Adobe setup writes ProductVersion.
+    if [ -z "$version" ]; then
+        version=$(sed -n 's/.*<Data key="Specifier">aftereffects-\([0-9][0-9.]*\)<.*/\1/p' "$xml" | head -n 1)
     fi
+    printf '%s\n' "$version"
+}
+
+aegnux_ae_version() {
+    aegnux_product_version "$AE_DIR" | cut -d. -f1,2
 }
 
 # Prints each AE preferences folder in the prefix, one per AE version (24.6, ...).

@@ -111,10 +111,6 @@ ask_dir() {
     esac
 }
 
-ae_version_of() {
-    sed -n 's/.*<Data key="ProductVersion">\([0-9][0-9.]*\).*/\1/p' "$1/AMT/application.xml" 2> /dev/null | head -n 1
-}
-
 # Drives of a Windows installation that are mounted here (a dual-boot disk, a shared drive):
 # /mnt/<x>, /media/<user>/<label> and /run/media/<user>/<label> that have a "Program Files" folder.
 windows_drives() {
@@ -173,7 +169,7 @@ else
         say "  Found on this PC:"
         i=1
         for d in "${CANDS[@]}"; do
-            v=$(ae_version_of "$d")
+            v=$(aegnux_product_version "$d")
             say "    $i) $d  (version ${v:-unknown})"
             i=$((i + 1))
         done
@@ -192,7 +188,7 @@ else
     done
 fi
 [ -f "$AE_SRC/AfterFX.exe" ] || die "AfterFX.exe not found in: $AE_SRC"
-AE_V=$(ae_version_of "$AE_SRC")
+AE_V=$(aegnux_product_version "$AE_SRC")
 good "After Effects folder: $AE_SRC (version ${AE_V:-unknown})"
 case "$AE_V" in 24.6*|26.5*|27.0*) ;; *) note "only 24.6.x, 26.5.x and 27.0.x were tested; other versions may not start" ;; esac
 

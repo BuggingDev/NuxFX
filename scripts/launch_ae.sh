@@ -18,6 +18,15 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/common.sh"
 SECS=${1:-0}
 
+# NuxLink changes shared plug-in paths only while both editors are closed.
+if command -v flock >/dev/null && [ -d "$WINEPREFIX" ]; then
+    lock_root=$(realpath -e -- "$WINEPREFIX") || exit 1
+    if ! exec {plugin_lock}>>"$lock_root.plugins.lock" || ! flock -sn "$plugin_lock"; then
+        echo "NuxLink is updating this prefix. Try again after pairing finishes." >&2
+        exit 1
+    fi
+fi
+
 RUNNING=$(aegnux_prefix_pids 'AfterFX[.]exe' | paste -sd ' ' -)
 if [ -n "$RUNNING" ]; then
     if [ "${AEGNUX_RESTART:-0}" = 1 ]; then
