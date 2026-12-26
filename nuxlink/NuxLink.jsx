@@ -20,18 +20,18 @@
             catch (e) { status.text = "Error: " + e.message; }
         };
     }
-    function request(id) {
+    function request(id, headerOnly) {
         if (!key.test(id)) throw Error("Invalid job ID.");
         var file = new File(root + id + "/request.tsv");
         file.encoding = "UTF-8";
         if (!file.exists || file.length > 4194304 || !file.open("r")) throw Error("Cannot read " + id);
         var rows;
-        try { rows = file.read().replace(/^\uFEFF/, "").replace(/\r/g, "").split("\n"); }
+        try { rows = (headerOnly ? file.readln() : file.read()).replace(/^\uFEFF/, "").replace(/\r/g, "").split("\n"); }
         finally { file.close(); }
         var h = rows.shift().split("\t");
         var job = {id:id, name:decodeURIComponent(h[2]), width:+h[3], height:+h[4],
                    fps:+h[5], start:+h[6], end:+h[7], clips:[]};
-        if (h[0] !== "NUX1" || h.length !== 8 || !rows.length ||
+        if (h[0] !== "NUX1" || h.length !== 8 || (!headerOnly && !rows.length) ||
             !(job.start >= 0 && job.end > job.start && job.end - job.start <= 10800 &&
               job.width >= 4 && job.width <= 30000 && job.height >= 4 && job.height <= 30000 &&
               job.fps >= 1 && job.fps <= 99)) throw Error("Unsupported composition settings.");
@@ -47,6 +47,7 @@
         return job;
     }
 
+    var titles = {};
     function reload() {
         list.removeAll();
         var folders = new Folder(root).getFiles("NL*"), ids = [], invalid = 0;
@@ -54,8 +55,9 @@
         ids.sort().reverse();
         for (i = 0; i < ids.length; i++) {
             try {
-                var job = request(ids[i]);
-                var label = list.add("item", job.name + " · " + job.clips.length + " · " + ids[i]);
+                // Immutable requests. Decode the layers only for the selected composition.
+                if (!titles[ids[i]]) titles[ids[i]] = request(ids[i], true).name;
+                var label = list.add("item", titles[ids[i]] + " · " + ids[i]);
                 label.job = ids[i];
             } catch (e) { invalid++; status.text = e.message; }
         }
@@ -164,7 +166,18 @@
                 if (!temp.open("w")) throw Error("Cannot publish the result.");
                 var ok = temp.write(String(movie.length));
                 if (!temp.close() || !ok || !temp.rename(movie.name + ".done")) throw Error("Publish failed.");
-                status.text = "Ready in Premiere · " + movie.name;
+                // The completion marker remains authoritative. This tiny hint lets the
+                // CEP panel detect changes without crossing into Premiere's UI thread.
+                var hint = new File(root + "latest.txt"), notified = false;
+                try {
+                    hint.encoding = "UTF-8";
+                    if (hint.open("w")) {
+                        notified = hint.write(id + "/" + movie.name);
+                        notified = hint.close() && notified;
+                    }
+                } catch (ignored) { notified = false; }
+                status.text = notified ? "Ready in Premiere · " + movie.name :
+                    "Ready. Click Import finished renders in Premiere.";
             } catch (e) {
                 if (/\.tmp$/.test(temp.name)) temp.remove();
                 status.text = "Error: " + e.message;

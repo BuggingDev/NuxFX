@@ -46,6 +46,14 @@ The default config files are `~/.config/aegnux/aegnux.conf` and
 The workspace holds the managed link list, drive mappings, source paths, job requests and
 renders. Both prefixes must have normal Wine drive mappings including Z: for the Linux root.
 
+## Render notifications
+
+The After Effects panel reads request headers for its list and loads layer details only
+when opening a composition. Once a render finishes, it writes a completion marker with
+the byte count and updates a small local file named `latest.txt` in the jobs folder.
+Premiere uses that file to detect changes. If publishing the notification fails, the
+completed render remains available through **Import finished renders**.
+
 ## After Effects 2027 packages
 
 If your local ZIP contains an AEFT 27 payload, inspect it first. The second command below
