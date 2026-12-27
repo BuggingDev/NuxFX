@@ -1,308 +1,102 @@
-# NuxFX: Adobe After Effects on Linux
+<div align="center">
 
-[![Release](https://img.shields.io/github/v/release/BuggingDev/NuxFX)](https://github.com/BuggingDev/NuxFX/releases/latest)
-[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
-![Linux x86-64](https://img.shields.io/badge/platform-Linux%20x86--64-informational)
-![After Effects 2024 (24.6.2), 2026 (26.5) and 2027 (27.0)](https://img.shields.io/badge/After%20Effects-2024%20(24.6.2)%20%2B%202026%20(26.5)%20%2B%202027%20(27.0)-9999FF)
-![X11 and Wayland](https://img.shields.io/badge/display-X11%20%2B%20Wayland-success)
+<img src="assets/readme/icon.svg" alt="" width="76">
 
-**NuxFX runs Adobe After Effects 2024 (24.6.2), 2026 (26.5) and 2027 (27.0) on Linux**, on X11 and
-Wayland. It sets up Wine, DXVK, vkd3d-proton and a CUDA bridge for you. The Composition panel, CUDA
-acceleration and the Advanced 3D renderer work, in 2026 also Roto Brush and Content-Aware Fill, and
-third-party `.aex` plugins load from Adobe's shared MediaCore folder. Adobe's files stay unmodified.
-One command installs it on Ubuntu, Debian, Fedora, Arch Linux and openSUSE.
+# NuxFX
 
-NuxFX is based on [AEGNUX](https://github.com/relativemodder/aegnux), which is inspired by
-[AeNux](https://github.com/cutefishaep/AeNux). It contains no Adobe software and does not touch
-Adobe's licensing: bring your own licensed copy of After Effects 2024, 2026 or 2027.
+Adobe After Effects on Linux with Wine.
 
-> **Special thanks:** [@VulpesNoct1s](https://github.com/VulpesNoct1s) (Yakup ÜNAL).
+[![NuxLink tests](https://github.com/BuggingDev/NuxFX/actions/workflows/nuxlink.yml/badge.svg?branch=main)](https://github.com/BuggingDev/NuxFX/actions/workflows/nuxlink.yml)
+[![Release](https://img.shields.io/github/v/release/BuggingDev/NuxFX?color=9999ff)](https://github.com/BuggingDev/NuxFX/releases/latest)
+[![License](https://img.shields.io/badge/license-GPL--3.0--or--later-9999ff)](LICENSE)
 
-![Adobe After Effects 2027 on Linux: an Advanced 3D composition with extruded text, two point lights and an Environment light with shadows; fastfetch, the Wine version and the AfterFX.exe process in the terminal](docs/screenshots/after-effects-2027-advanced-3d.png)
+<a href="#quick-start"><img src="assets/readme/install.svg" alt="" width="16"> Install</a> &nbsp;&nbsp; <a href="#screenshots"><img src="assets/readme/photos.svg" alt="" width="16"> Screenshots</a> &nbsp;&nbsp; <a href="nuxlink/README.md"><img src="assets/readme/link.svg" alt="" width="16"> NuxLink</a> &nbsp;&nbsp; <a href="GUIDE.md"><img src="assets/readme/guide.svg" alt="" width="16"> Guide</a>
 
-*After Effects 2027 (27.0): the Advanced 3D renderer, 1920x1080, with the terminal of the same session (Wine 11.23).*
+</div>
 
-**Using Premiere Pro too?** [Pair NuxFX with PremiereNux](nuxlink/README.md) to share
-MediaCore effects, turn selected clips into editable layers and send finished renders back.
+<p align="center">
+<a href="docs/screenshots/after-effects-2027-advanced-3d.png"><img src="docs/screenshots/after-effects-2027-advanced-3d.png" alt="After Effects 2027 with extruded type, two point lights and environment shadows" width="100%"></a>
+<br><sub>After Effects 27.0 on Arch Linux · Wine 11.23 · Advanced 3D</sub>
+</p>
 
 ## Quick start
+
+Bring the `Support Files` folder from a licensed Windows installation of **After Effects 2024, 2026 or 2027**.
+For 2026 and 2027, keep the Windows drive mounted for the shared Adobe files and runtime.
+You’ll need x86-64 Linux and about 10 GB free.
 
 ```sh
 git clone https://github.com/BuggingDev/NuxFX.git
 cd NuxFX
-./install.sh            # asks a few questions, then installs everything (a few minutes, nothing is compiled)
-scripts/launch_ae.sh    # or start "After Effects (NuxFX)" from your application menu
+./install.sh
 ```
 
-You need:
+Review the plan before confirming. Start **After Effects (NuxFX)** from your applications menu.
 
-- x86-64 Linux with `sudo`, about 10 GB of free disk space and internet access
-- a GPU with a current driver: with NVIDIA, After Effects uses CUDA and the Advanced 3D renderer; with AMD it uses
-  the ROCm OpenCL route (Advanced 3D works, GPU effects through DirectX; measured on an RX 6700 XT) and with Intel it
-  renders in software ([Which GPU do I need?](#which-gpu-do-i-need))
-- the `Support Files` folder of your own After Effects 2024, 2026 or 2027 installation (on Windows:
-  `C:\Program Files\Adobe\Adobe After Effects 2027\Support Files`; for 2026 and 2027 also the Windows
-  folder with `--windows`, see [After Effects 2026](#after-effects-2026-265) and
-  [After Effects 2027](#after-effects-2027-270))
+[2027 requirements](GUIDE.md#after-effects-2027-270) · [GPU support](GUIDE.md#which-gpu-do-i-need) · [Influx](INFLUX.md) · [FAQ](GUIDE.md#faq)
 
-The installer shows its plan and asks once. Downloads are checked by SHA-256, and finished parts are
-skipped when you run it again. Options: `./install.sh --help`. Update: `git pull`, then
-`./install.sh`. Uninstall: `scripts/stop_ae.sh`, then delete `~/.local/share/aegnux`,
-`~/.config/aegnux` and the menu entry. The same steps by hand:
-[docs/manual-installation.md](docs/manual-installation.md).
+## Tested configurations
 
-## What works
+| Version | Checked on Linux |
+| --- | --- |
+| **2027** · 27.0 | Advanced 3D, 40 effects, H.264 export and [NuxLink](nuxlink/README.md) on 27.0.1 |
+| **2026** · 26.5 | Roto Brush propagation and Content-Aware Fill |
+| **2024** · 24.6.2 | Advanced 3D, text and shape layers, including tests on a Radeon RX 6700 XT |
 
-| Feature | Status |
-|---|---|
-| Composition panel and CUDA acceleration | Works |
-| AMD GPUs (RX 6700 XT measured) | Advanced 3D works through the OpenCL shim, and GPU effects render in OPENCL mode (all 40 tested effects, identical to software; the shim also downgrades one ROCm compiler error in Adobe's kernel source). DIRECTX mode is not usable beyond the first few renders of a session - see [technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026). Intel GPUs: software rendering ([Which GPU do I need?](#which-gpu-do-i-need)) |
-| Advanced 3D renderer: cameras, lights, shadows, extruded text, up to 1920x1080 | Works (NVIDIA) |
-| Classic 3D renderer and Direct3D 11 windows | Works |
-| 40 common effects, rendered with CUDA and in software | Work |
-| X11 and Wayland sessions | Work (Wayland through XWayland; tested on KDE Plasma's KWin and on sway) |
-| RAM preview | Works: real-time playback with sound, and as in After Effects itself the blue playhead stays put while a red preview-time needle follows the picture and the playhead jumps to the stop frame |
-| Warp Stabilizer VFX | Works |
-| Import, export, expressions | Work: H.264 (MP4 with audio), AVI, AIFF and TIFF sequence export; PNG, JPEG, TIFF, PSD, EXR, ProRes, HEVC, WAV and MP3 import; expressions; saving and reopening projects |
-| Roto Brush, Content-Aware Fill | Work: a stroke makes the matte and propagates it to the other frames (15 frames in about a minute), and Content-Aware Fill removed the object from them in about a minute. The panel keeps the text "Initializing FastMask2ImgEncoder" |
-| Cinema 4D renderer | Does not work |
-
-Verified on Ubuntu 24.04, Debian 13, Fedora 44, Arch Linux and openSUSE Tumbleweed, with Wine TkG
-staging 11.12, DXVK 3.0.1, vkd3d-proton 3.0.1 and Mesa 25.2.8. The host-driver route was verified on bare
-AMD hardware (CachyOS, Radeon RX 6700 XT, Mesa 26.3.2; [technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)).
-What was tested, and how: [docs/tests.md](docs/tests.md).
-
-The Wine runner is the newest Wine TkG staging build of [Kron4ek/Wine-Builds](https://github.com/Kron4ek/Wine-Builds):
-`install.sh` looks it up on GitHub every time it runs and checks the download against the SHA-256 that GitHub publishes
-for it, so running `./install.sh` again moves an install to a newer build (and updates its Wine prefix). Two fixes in
-Wine's Direct2D that After Effects needs are patched into each build ([patches-wine](patches-wine),
-`scripts/patch_wine_d2d1.sh`); they are found by the code they change, and `install.sh` and `scripts/doctor.sh` say so
-when a future build differs. `AEGNUX_WINE_VERSION=11.23 ./install.sh` keeps a fixed version. After Effects 2024 was
-verified with 11.12 and has not run on a newer build yet; `AEGNUX_WINE_VERSION=11.12 ./install.sh` keeps that build.
-
-### After Effects 2027 (27.0)
-
-For a local AEFT package, see [extracting Support Files from a ZIP](nuxlink/README.md#after-effects-2027-packages).
-
-
-The installer takes the files of After Effects 2027 like those of 2026: with `--windows`, Adobe Desktop Common and the
-machine learning models of Roto Brush (`Common Files/Adobe/After Effects/27.0`, 885 MB), and Microsoft's
-`vcruntime140_1.dll` next to AfterFX.exe. Under Wine, version 27 stopped at three places before its window was usable,
-and `./install.sh` handles all three ([technical note](docs/technical-note.md#16-after-effects-27-three-stops-at-the-start-december-2026)):
-
-- **Display surface.** With both its DirectX and its OpenGL display off, as NuxFX runs 2024 and 2026, After Effects 27
-  finds no display surface and stops at the start. `scripts/ae_prefs.sh` keeps its OpenGL surface on and sends the frames
-  of the Composition, Layer and Footage panels through After Effects' software path ("Display Acceleration Disabled", as
-  in 2026); the hardware path shows black frames under Wine.
-- **Direct2D.** Wine's `d2d1.dll` reads a null pointer while After Effects 27 draws its first window (a path whose
-  triangulation failed is streamed through a geometry group). `scripts/patch_wine_d2d1.sh` fixes it in the runner; the
-  source patch is [`patches-wine/0002`](patches-wine/0002-d2d1-reset-the-figure-count-with-the-figures.patch).
-- **C runtime.** About ten seconds after the start, After Effects 27 dies in Wine's builtin `ucrtbase.dll`. The installer
-  copies Microsoft's `ucrtbase.dll` of the Windows installation into the prefix's `system32` and loads it for
-  `AfterFX.exe` only.
-
-Tested on Arch Linux (the Direct3D 12 route) with After Effects 27.0, Wine 11.23, DXVK 3.0.1, vkd3d-proton 3.0.1 and Mesa
-25.2.8, on an install that `./install.sh` made from scratch:
-
-| Feature | Status |
-|---|---|
-| Composition panel (software display path) and CUDA | Works (`tests/run_ae_viewer_test.sh`) |
-| Advanced 3D: camera, point lights, an Environment light with shadows, extruded text, 1920x1080 | Works (the screenshot at the top) |
-| 40 common effects, in CUDA and in software mode | Work (`tests/run_ae_effects_test.sh`) |
-| Text layers in After Effects' default font (Myriad Pro) | Work (`tests/run_ae_text_test.sh`) |
-| Import (H.264, HEVC, ProRes, PNG, JPEG, TIFF, EXR, PSD, WAV, MP3), expressions, saving and reopening, export to H.264 (MP4 with AAC), AVI, AIFF and a TIFF sequence | Work (`tests/run_ae_features_test.sh`) |
-| Startup scripts (ExtendScript, `app.scheduleTask`), which the tests drive After Effects with | Work |
-| Third-party `.aex` effects in the MediaCore folder | Load (164 non-Adobe effects listed); 19 of the first 20 applied and rendered: Cryptomatte, EXtractoR, IDentifier and Cycore's CC effects (`tests/run_ae_plugins_test.sh`; the 20th, Cineware, applies only to Cinema 4D layers) |
-| Without CUDA (the setup of an AMD or Intel GPU, tested with CUDA hidden): Composition panel, 40 effects, import and export | Work, in software mode; Advanced 3D is unavailable |
-| Roto Brush, Content-Aware Fill, RAM preview, Wayland | Not tested with 2027 yet |
-
-### After Effects 2026 (26.5)
-
-The installer also takes the files of After Effects 2026 (`./install.sh --help` shows
-`--windows`, the Windows folder that also holds Adobe Desktop Common and the machine learning models of Roto Brush,
-`Common Files/Adobe/After Effects/26.5`, 700 MB). It puts the `vcruntime140_1.dll` of Microsoft's Visual C++ 14.44
-redistributable (a pinned download, checked against its SHA-256) next to AfterFX.exe: with Wine's own copy the Photoshop
-engine of After Effects 26 fails. Tested on Arch Linux with Wine 11.17, DXVK 3.0.1, vkd3d-proton 3.0.1 and Mesa 25.2.8
-(an install moved to Wine 11.23 by `./install.sh` passes the Composition panel test too):
-
-| Feature | Status |
-|---|---|
-| Composition panel (software display), CUDA, Advanced 3D (cameras, lights, shadows, 1920x1080), text | Work |
-| 40 common effects, in CUDA and in software mode | Work |
-| RAM preview (also 4K, 120 s), X11 and Wayland (sway, KWin) | Work |
-| Warp Stabilizer VFX | Works |
-| H.264 (MP4 with audio), AVI, AIFF, PNG, TIFF and Photoshop sequence export | Work |
-| Photoshop-engine effects (Vibrance, Brightness & Contrast in software mode) | Work (the `vcruntime140_1.dll` above) |
-| Roto Brush (Object Matte), Content-Aware Fill | Work: a stroke makes the matte and propagates it to the other frames, and "Generate Fill Layer" writes its fill frames and fills the hole (needs the machine learning models above and dzn patch 28) |
-| Without CUDA (tested with CUDA hidden, on an install moved to Wine 11.23): Composition panel, 40 effects, import and export | Work, in software mode; Advanced 3D is unavailable |
-
-![After Effects 2026 on Linux: Roto Brush with the Object Matte effect, the matte of the first frame in the Composition panel and the stroke on the Layer panel](docs/screenshots/after-effects-2026-roto-brush-stroke.png)
-
-*Roto Brush (Object Matte): one stroke on the disc of a test clip makes the matte of the first frame.*
-
-![After Effects 2026 on Linux: the matte after the propagation to the other frames](docs/screenshots/after-effects-2026-roto-brush-propagated.png)
-
-*The propagation follows the disc over the next frames (the centre of the matte moves from x = 170 to x = 220 px in 6 frames).*
-
-![Content-Aware Fill in After Effects 2026: the frame of the clip with the disc, and the same frame with the fill layer that After Effects wrote](docs/screenshots/after-effects-2026-content-aware-fill.png)
-
-*Content-Aware Fill: the frame with the disc (left) and the same frame with the fill layer that "Generate Fill Layer" wrote (right).*
+The 2027 Composition panel uses software display. RAM preview, Wayland and Roto Brush still need verification on that release.
+[Test results](GUIDE.md#what-works) · [Known issues](docs/known-issues.md)
 
 ## Screenshots
 
-After Effects 2027 (27.0) is at the top of this page. After Effects 2026 (26.5) with the same kind of Advanced 3D scene
-(Roto Brush and Content-Aware Fill are in the section above):
+<details>
+<summary>After Effects 2026 · Roto Brush, Content-Aware Fill and Advanced 3D</summary>
 
-![Adobe After Effects 2026 on Linux: an Advanced 3D composition with extruded text, two point lights and an Environment light with shadows; fastfetch and the Wine version in the terminal](docs/screenshots/after-effects-2026-advanced-3d.png)
+<p align="center">
+<a href="docs/screenshots/after-effects-2026-roto-brush-stroke.png"><img src="docs/screenshots/after-effects-2026-roto-brush-stroke.png" width="48%" alt="Initial stroke"></a>
+<a href="docs/screenshots/after-effects-2026-roto-brush-propagated.png"><img src="docs/screenshots/after-effects-2026-roto-brush-propagated.png" width="48%" alt="Propagated matte"></a>
+<br><sub>Initial stroke &nbsp; · &nbsp; Propagated matte</sub>
+</p>
 
-*After Effects 2026 (26.5): the Advanced 3D renderer, 1920x1080, with the terminal of the same session.*
+<p align="center">
+<a href="docs/screenshots/after-effects-2026-content-aware-fill.png"><img src="docs/screenshots/after-effects-2026-content-aware-fill.png" width="48%" alt="Content-Aware Fill"></a>
+<a href="docs/screenshots/after-effects-2026-advanced-3d.png"><img src="docs/screenshots/after-effects-2026-advanced-3d.png" width="48%" alt="Advanced 3D"></a>
+<br><sub>Content-Aware Fill &nbsp; · &nbsp; Advanced 3D</sub>
+</p>
 
-After Effects 2024 under Wine on an X11 desktop (Openbox on a private X server) and in a KDE Plasma Wayland session:
+</details>
 
-![Adobe After Effects 2024 on Linux: an Advanced 3D composition with extruded text, two point lights and an Environment light with shadows; fastfetch and the Wine version in the terminal](docs/screenshots/after-effects-advanced-3d.png)
+<details>
+<summary>After Effects 2024 · Compositions and KDE Plasma</summary>
 
-*After Effects 2024 (24.6.2): the Advanced 3D renderer.*
+<p align="center">
+<a href="docs/screenshots/after-effects-advanced-3d.png"><img src="docs/screenshots/after-effects-advanced-3d.png" width="48%" alt="Advanced 3D"></a>
+<a href="docs/screenshots/after-effects-title.png"><img src="docs/screenshots/after-effects-title.png" width="48%" alt="Title composition"></a>
+<br><sub>Advanced 3D &nbsp; · &nbsp; Title composition</sub>
+</p>
 
-![After Effects 2024 on Linux: a 1080p title composition with shape layers, text and a Glow effect](docs/screenshots/after-effects-title.png)
+<p align="center">
+<a href="docs/screenshots/after-effects-kde-plasma.png"><img src="docs/screenshots/after-effects-kde-plasma.png" width="97%" alt="KDE Plasma on Wayland"></a>
+<br><sub>KDE Plasma on Wayland</sub>
+</p>
 
-*A 1080p title composition with shape layers, text and a Glow effect (Openbox, X11).*
+</details>
 
-![After Effects 2024 on KDE Plasma (Wayland): an Aurora composition of gradient ramps, fractal noise and a blur, with Konsole and fastfetch](docs/screenshots/after-effects-kde-plasma.png)
+<details>
+<summary>AMD Radeon RX 6700 XT · Scene and diagnostics</summary>
 
-*KDE Plasma 5.27 on Wayland (KWin, XWayland): an "Aurora" composition made of gradient ramps, fractal
-noise and a blur. Konsole shows `echo $XDG_SESSION_TYPE` (wayland) and fastfetch.*
+<p align="center">
+<a href="docs/screenshots/amd-after-effects-advanced3d.png"><img src="docs/screenshots/amd-after-effects-advanced3d.png" width="48%" alt="3D solids"></a>
+<a href="docs/screenshots/amd-advanced3d-text.png"><img src="docs/screenshots/amd-advanced3d-text.png" width="48%" alt="Extruded text"></a>
+<br><sub>3D solids &nbsp; · &nbsp; Extruded text</sub>
+</p>
 
-### AMD Radeon (measured on an RX 6700 XT)
+<p align="center">
+<a href="docs/screenshots/amd-advanced3d-shadow.png"><img src="docs/screenshots/amd-advanced3d-shadow.png" width="48%" alt="Environment shadow"></a>
+<a href="docs/screenshots/amd-terminal-proof.png"><img src="docs/screenshots/amd-terminal-proof.png" width="48%" alt="GPU and viewer checks"></a>
+<br><sub>Environment shadow &nbsp; · &nbsp; GPU and viewer checks</sub>
+</p>
 
-After Effects 2024 (24.6.2) on CachyOS Linux, Radeon RX 6700 XT (Mesa RADV/radeonsi, ROCm OpenCL),
-Hyprland/Wayland through XWayland, Wine TkG 11.12 — the Advanced 3D renderer included
-([technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)):
+</details>
 
-![After Effects 2024 on AMD Radeon RX 6700 XT: two tilted 3D solids in the Composition panel, Advanced 3D renderer selected, timeline and layers below](docs/screenshots/amd-after-effects-advanced3d.png)
-
-*Full After Effects window on the RX 6700 XT: an Advanced 3D composition (tilted solids, Active Camera) in the Composition panel (Xvfb capture).*
-
-![Extruded 3D text rendered by the Advanced 3D (Calder) renderer on an AMD Radeon RX 6700 XT](docs/screenshots/amd-advanced3d-text.png)
-
-*Advanced 3D extruded text (scene test frame).*
-
-![An Environment-light shadow from the Advanced 3D scene test on AMD](docs/screenshots/amd-advanced3d-shadow.png)
-
-*Advanced 3D Environment-light shadow (scene test frame).*
-
-![Terminal output on the AMD test machine: lspci and Vulkan/OpenCL device lines for the Radeon RX 6700 XT, the OpenCL (AMD) section of scripts/doctor.sh, the GPUSniffer result and the viewer test PASS line](docs/screenshots/amd-terminal-proof.png)
-
-*The same machine, from the terminal: GPU and driver lines, `doctor.sh` (AMD sections), GPUSniffer result 801 and the viewer test PASS.*
-
-## FAQ
-
-### Does Adobe After Effects run on Linux?
-
-Yes, with NuxFX. It runs After Effects 2024 (24.6.2), 2026 (26.5) and 2027 (27.0) through Wine. The
-Composition panel, CUDA acceleration, the Advanced 3D renderer, RAM preview and 40 tested effects
-work, in 2026 Roto Brush and Content-Aware Fill, and third-party `.aex` plugins load from Adobe's
-shared plugin folder. The Cinema 4D renderer does not.
-
-### How do I install After Effects on Linux?
-
-Clone this repository and run `./install.sh` (see [Quick start](#quick-start)). It installs the system
-packages, Wine, DXVK, vkd3d-proton, the CUDA bridge and your After Effects files, and ends with
-`scripts/doctor.sh`. Nothing is compiled: the patched Mesa (Vulkan and OpenGL driver) is downloaded as
-a prebuilt package from this project's releases, checked by SHA-256, and built from source only when no
-package fits your system. You provide the files of your own licensed After Effects 2024, 2026 or 2027.
-
-### Does NuxFX include After Effects or a license?
-
-No. NuxFX contains no Adobe software and does not change Adobe's licensing or activation. You need
-your own licensed copy of After Effects 2024, 2026 or 2027. NuxFX itself is free software (GPL-3.0-or-later).
-
-### Does it work on Wayland?
-
-Yes. After Effects runs through Wine's X11 driver, which is XWayland on a Wayland desktop (GNOME,
-KDE Plasma, sway, Hyprland), so there is nothing to configure. It was tested on KDE Plasma's KWin
-and on sway (`tests/run_ae_wayland_test.sh`); GNOME was not tested. Wine's own Wayland driver is not
-recommended. [Details](docs/wayland.md).
-
-### Which GPU do I need?
-
-An NVIDIA GPU with a current driver gives CUDA acceleration and the Advanced 3D renderer, which needs CUDA.
-
-An AMD GPU has no CUDA. `install.sh` then skips the CUDA bridge and installs the ROCm OpenCL ICD (system package)
-plus a small OpenCL shim (`scripts/opencl_shim`, built into the After Effects folder): Wine's `opencl.dll` thunk
-shows After Effects the ROCm device, and the shim supplies the D3D11 interop queries GPUFoundation needs, which is
-what lets the **Advanced 3D renderer open on AMD** - camera, lights, shadows and extruded text all verified on an
-RX 6700 XT ([technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)). Two
-one caveat remains, measured: the DIRECTX mode that `ae_prefs.sh` enables with `GF.ForceDirectXCompute = 1`
-produces frames only for the first few renders of a session before the DirectX device dies (verified by reordering
-the effects test - the failures follow the position, not the effect). It is not needed: in OPENCL mode all 40 tested
-effects render identical to software, once the shim downgrades the one ROCm compiler error in Adobe's kernel source
-(`Memory.cl`'s incompatible-pointer-types, an error on ROCm and a warning on the Windows AMD driver) - see
-[technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026). In software mode
-everything renders on the CPU. An Intel GPU has no OpenCL route here and renders in software only (the
-hidden-CUDA measurements of [technical note 17](docs/technical-note.md#17-amd-and-intel-gpus-december-2026) were made
-on the NVIDIA machine with `AEGNUX_DISABLE_CUDA=1`). `scripts/doctor.sh` names the GPU that Wine shows to After
-Effects and checks the ICD and the shim. After Effects 26 and 27 also contain a DirectX (Direct3D 12) GPU mode, but
-they do not offer it here.
-
-### Which Linux distributions are supported?
-
-Ubuntu 24.04, Debian 13, Fedora 44, Arch Linux and openSUSE Tumbleweed are verified: a fresh image,
-`./install.sh --yes`, a clean `scripts/doctor.sh` and four tests passing. Other releases and
-derivatives (Linux Mint, Pop!_OS, Manjaro, Rocky, Alma, ...) use the same four package families (apt,
-dnf, pacman, zypper) but were not verified.
-
-### Does it run on a PC with a native GPU driver?
-
-The five verification runs used one NVIDIA GPU that the system reaches through Direct3D 12, with
-Mesa's Dozen (dzn) Vulkan driver and the patches in [`patches/`](patches). On a machine with a native
-driver the installer takes another route: it skips dzn and the Mesa packages and uses the host's Vulkan
-and OpenGL drivers and `libcuda`. That route has been run on bare AMD hardware (Radeon RX 6700 XT,
-host-driver route with the ROCm OpenCL shim; [technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)
-and the screenshots under [AMD Radeon](#amd-radeon-measured-on-an-rx-6700-xt)); on bare NVIDIA hardware it is still
-untested. Reports are welcome; attach the output of `scripts/doctor.sh`.
-
-### Which After Effects versions work?
-
-NuxFX targets After Effects 2024 (24.6.2), 2026 (26.5) and 2027 (27.0). Other versions were not tested.
-
-### How is NuxFX related to AEGNUX?
-
-NuxFX is based on AEGNUX and keeps its folder layout (`~/.local/share/aegnux`) and `aegnux` naming.
-This repository contains an installer for five distributions, a Mesa patch series for GPU
-acceleration, X11 and Wayland handling, a health check (`scripts/doctor.sh`) and automated tests.
-
-### After Effects crashes when memory use is high. What can I do?
-
-Check `vm.max_map_count`. Some distributions ship the old default of 65530, a likely cause.
-`scripts/doctor.sh` warns below 1048576 and the installer raises it. A crash with nearly full memory
-was not reproduced: a 4K, 120 s comp previewed until the RAM cache was full (9.7 GB on a 24 GB
-machine) played at real time and After Effects stayed up (`tests/run_ae_ram_preview_heavy_test.sh`).
-More: [docs/troubleshooting.md](docs/troubleshooting.md).
-
-### What does not work yet?
-
-The Cinema 4D renderer (it needs Maxon's `cineware.dll`), sharing images between CUDA and Direct3D, and imported 3D models (not tested). On AMD, effects in DIRECTX mode stop producing frames after the first few renders of a session ([technical note 18](docs/technical-note.md#18-amd-radeon-rx-6700-xt-real-hardware-december-2026)); OPENCL and software modes render. Intel GPUs render in software. Bare NVIDIA hardware was not tested.
-The full list: [docs/known-issues.md](docs/known-issues.md).
-
-## Documentation
-
-- [How it works](docs/how-it-works.md): Wine, DXVK, vkd3d-proton, CUDA, Mesa dzn and the two GPU routes
-- [Configuration](docs/configuration.md): every `AEGNUX_*` setting
-- [Troubleshooting](docs/troubleshooting.md): symptoms, causes and fixes
-- [After Effects on Wayland](docs/wayland.md)
-- [Tests](docs/tests.md), [known issues](docs/known-issues.md), [technical notes](docs/technical-note.md)
-- [Contributing](CONTRIBUTING.md): patches, scripts, tests, bug reports, repository layout
-
-## Credits and license
-
-NuxFX is based on [AEGNUX](https://github.com/relativemodder/aegnux) by relativemodder (GPL-3.0),
-which is inspired by [AeNux](https://github.com/cutefishaep/AeNux) by cutefish. It builds on
-[Wine](https://www.winehq.org/) (TkG builds by [Kron4ek](https://github.com/Kron4ek/Wine-Builds)),
-[DXVK](https://github.com/doitsujin/dxvk),
-[vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton),
-[nvidia-libs](https://github.com/SveSop/nvidia-libs) and [Mesa](https://www.mesa3d.org/).
-
-NuxFX is free software under the GNU General Public License, version 3 or later
-(GPL-3.0-or-later): see [LICENSE](LICENSE) and [NOTICE](NOTICE) (Mesa and its dzn driver are
-MIT-licensed). Adobe and After Effects are trademarks of Adobe. NuxFX is not affiliated with Adobe.
-Running After Effects requires your own license from Adobe.
+Based on [AEGNUX](https://github.com/relativemodder/aegnux). Adobe software and licenses are not included.
+[Documentation](GUIDE.md#documentation) · [Credits](GUIDE.md#credits-and-license)

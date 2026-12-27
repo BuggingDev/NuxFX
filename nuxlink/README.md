@@ -5,6 +5,8 @@ sends a selection to this ScriptUI panel, preserving the original media and rela
 layer timing. A new render updates the linked item in Premiere. The two applications
 keep separate Wine runners, registries and preferences. No server is required.
 
+For an optional importer in both editors, see [Influx](../INFLUX.md).
+
 ## Pair and share effects
 
 Install both applications. Keep the two repositories side by side and close the editors.
@@ -68,4 +70,4 @@ scripts/ae_payload.py "/path/to/After.Effects.2027.zip" "$HOME/AE-source/Support
 The helper reads a nested `AdobeAfterEffects27AllTrial.zip` or an archive containing
 one Support Files tree. It never runs setup programs. Package extraction alone does not
 install Adobe Desktop Common, the Windows runtime, optional models or licenses.
-See [the 2027 requirements](../README.md#after-effects-2027-270).
+See [the 2027 requirements](../GUIDE.md#after-effects-2027-270).
