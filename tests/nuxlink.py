@@ -89,6 +89,30 @@ class Pairing(unittest.TestCase):
         self.assertTrue((src / "Suite/Fx.aex").exists())
         self.assertTrue((self.store / "jobs/movie.avi").exists())
 
+    def test_legacy_panel(self):
+        legacy = self.pp / "drive_c" / nuxlink.CEP4
+        self.pair("--cep4", "--dry-run")
+        self.assertFalse(legacy.exists())
+        self.pair("--cep4")
+        self.assertTrue(legacy.samefile(self.repo / "nuxlink/panel"))
+        self.pair("--unlink")
+        self.assertFalse(legacy.is_symlink())
+        self.pair()  # existing legacy extension directory
+        self.assertTrue(legacy.is_symlink())
+        self.pair("--unlink")
+        legacy.mkdir()
+        self.pair("--cep4", ok=False)
+        self.assertTrue(legacy.is_dir())
+
+    def test_legacy_x86_directory(self):
+        folder = self.pp / "drive_c/Program Files (x86)/Common Files/Adobe/CEPServiceManager4/extensions"
+        folder.mkdir(parents=True)
+        self.pair()
+        self.assertTrue((folder / nuxlink.CEP.name).samefile(self.repo / "nuxlink/panel"))
+        self.assertFalse((self.pp / "drive_c" / nuxlink.CEP4).exists())
+        self.pair("--unlink")
+        self.assertFalse((folder / nuxlink.CEP.name).is_symlink())
+
     def test_conflict(self):
         (self.ae / "drive_c/NuxLink").mkdir()
         self.pair(ok=False)

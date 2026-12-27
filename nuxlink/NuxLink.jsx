@@ -2,7 +2,8 @@
 // Dockable ScriptUI panel. Job files contain data, never ExtendScript.
 (function (host) {
     var root = "C:/NuxLink/", key = /^NL\d{13}-\d+$/;
-    var panel = host instanceof Panel ? host : new Window("palette", "NuxLink", undefined, {resizeable:true});
+    var docked = typeof Panel !== "undefined" && host instanceof Panel;
+    var panel = docked ? host : new Window("palette", "NuxLink", undefined, {resizeable:true});
     panel.orientation = "column";
     panel.alignChildren = ["fill", "top"];
     var list = panel.add("dropdownlist", undefined, []);
@@ -57,7 +58,7 @@
             try {
                 // Immutable requests. Decode the layers only for the selected composition.
                 if (!titles[ids[i]]) titles[ids[i]] = request(ids[i], true).name;
-                var label = list.add("item", titles[ids[i]] + " · " + ids[i]);
+                var label = list.add("item", titles[ids[i]] + " \u00b7 " + ids[i]);
                 label.job = ids[i];
             } catch (e) { invalid++; status.text = e.message; }
         }
@@ -71,8 +72,10 @@
         for (var total = app.project.numItems, i = 1; i <= total; i++) {
             var existing = app.project.item(i);
             if (existing instanceof CompItem && existing.comment === tag) {
-                existing.openInViewer();
-                status.text = "Reopened " + existing.name;
+                if (existing.openInViewer) {
+                    existing.openInViewer();
+                    status.text = "Reopened " + existing.name;
+                } else status.text = "Open " + existing.name + " in the Project panel.";
                 return;
             }
         }
@@ -84,7 +87,7 @@
             files[c.path] = new File(c.path.replace(/%/g, "%25"));
             if (!files[c.path].exists) throw Error("Offline: " + c.path);
         }
-        app.beginUndoGroup("NuxLink · Import Premiere clips");
+        app.beginUndoGroup("NuxLink \u00b7 Import Premiere clips");
         try {
             var sources = {}, folder = app.project.items.addFolder("NuxLink " + job.id);
             var comp = app.project.items.addComp(job.name.substring(0, 80), job.width, job.height, 1,
@@ -95,7 +98,8 @@
                 if (!sources[c.path]) {
                     var opts = new ImportOptions(files[c.path]);
                     opts.sequence = false;
-                    if (opts.canImportAs(ImportAsType.FOOTAGE)) opts.importAs = ImportAsType.FOOTAGE;
+                    if (opts.canImportAs && typeof ImportAsType !== "undefined" && opts.canImportAs(ImportAsType.FOOTAGE))
+                        opts.importAs = ImportAsType.FOOTAGE;
                     sources[c.path] = app.project.importFile(opts);
                     sources[c.path].parentFolder = folder;
                 }
@@ -107,8 +111,9 @@
                 if (layer.hasAudio) layer.audioEnabled = false;
             }
             comp.comment = tag;
-            comp.openInViewer();
-            status.text = "Linked " + job.clips.length + " layer(s). Original audio stays in Premiere.";
+            if (comp.openInViewer) comp.openInViewer();
+            status.text = "Linked " + job.clips.length + " layer(s). " +
+                (comp.openInViewer ? "Original audio stays in Premiere." : "Open the comp in the Project panel.");
         } finally { app.endUndoGroup(); }
     }
 
@@ -136,7 +141,7 @@
             var om = item.outputModule(1), templates = om.templates, chosen = "";
             for (i = 0; i < templates.length; i++) {
                 if ((!mp4 && templates[i] === "Lossless") ||
-                    (mp4 && /^H\.264/.test(templates[i]) && !/_HIDDEN/.test(templates[i]))) {
+                    (mp4 && /^H\.?264/i.test(templates[i]) && !/_HIDDEN/.test(templates[i]))) {
                     chosen = templates[i];
                     break;
                 }
@@ -179,7 +184,7 @@
                         notified = hint.close() && notified;
                     }
                 } catch (ignored) { notified = false; }
-                status.text = notified ? "Ready in Premiere · " + movie.name :
+                status.text = notified ? "Ready in Premiere \u00b7 " + movie.name :
                     "Ready. Click Import finished renders in Premiere.";
             } catch (e) {
                 if (/\.tmp$/.test(temp.name)) temp.remove();

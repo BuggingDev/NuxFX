@@ -7,6 +7,17 @@ keep separate Wine runners, registries and preferences. No server is required.
 
 For an optional importer in both editors, see [Influx](../INFLUX.md).
 
+## Host compatibility
+
+Premiere and After Effects can use different release years. The Premiere panel
+targets Premiere Pro CC 7.0 and later while CEP and ExtendScript remain available.
+Older releases are experimental. See [tested workflows](https://github.com/BuggingDev/PremiereNux/blob/main/nuxlink/README.md#tested-workflows).
+
+The After Effects panel uses ScriptUI and the render queue without a version check.
+If a composition does not open automatically, open it in the Project panel.
+Use Lossless AVI when the queue has no H.264 template. On Premiere versions
+without relinking, replace the timeline clip with the newly imported bin item.
+
 ## Pair and share effects
 
 Install both applications. Keep the two repositories side by side and close the editors.
@@ -24,6 +35,7 @@ Effects. [Clip transfer, publishing and troubleshooting](https://github.com/Bugg
 | Option | Effect |
 | --- | --- |
 | No plug-in flags | Pair panels, keep plug-in folders separate |
+| `--cep4` | Also link the panel under CEPServiceManager4 for a custom Premiere CC 7.x installation |
 | `--plugins premiere` | Share Premiere's eligible MediaCore effects with After Effects |
 | `--plugins ae` | Share After Effects' eligible MediaCore effects with Premiere |
 | `--plugins both` | Share missing effects in both directions |

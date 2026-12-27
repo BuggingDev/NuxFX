@@ -15,6 +15,7 @@ from urllib.parse import quote
 REPO = Path(__file__).resolve().parents[1]
 CORE = Path("Program Files/Adobe/Common/Plug-ins/7.0/MediaCore")
 CEP = Path("Program Files (x86)/Common Files/Adobe/CEP/extensions/org.buggingdev.nuxlink")
+CEP4 = Path("Program Files/Common Files/Adobe/CEPServiceManager4/extensions") / CEP.name
 PANEL = Path("Scripts/ScriptUI Panels/NuxLink.jsx")
 
 
@@ -111,6 +112,14 @@ def pair(args, pp, ae, app, store):
         raise ValueError("NuxFX needs Wine drive Z: mapped to /")
     links = {pr / CEP: panel, app / PANEL: REPO / "nuxlink/NuxLink.jsx",
              pr / "NuxLink": jobs, fx / "NuxLink": jobs}
+    # Premiere CC 7 looks for HTML panels in the pre-2014 CEP directory.
+    cc = pr / "Program Files/Adobe/Adobe Premiere Pro CC/Adobe Premiere Pro.exe"
+    legacy = pr / CEP4
+    x86 = pr / "Program Files (x86)" / CEP4.relative_to("Program Files")
+    if x86.parent.is_dir() and not legacy.parent.is_dir():
+        legacy = x86
+    if args.cep4 or legacy.parent.is_dir() or cc.is_file():
+        links[legacy] = panel
     if args.plugins in ("premiere", "both"):
         links.update(plugin_links(pr, fx))
     if args.plugins in ("ae", "both"):
@@ -163,6 +172,7 @@ def main():
     cli = argparse.ArgumentParser(description=__doc__)
     cli.add_argument("--premiere-repo", type=Path, default=REPO.parent / "PremiereNux")
     cli.add_argument("--plugins", choices=("premiere", "ae", "both"), help="share .aex bundles from these hosts")
+    cli.add_argument("--cep4", action="store_true", help="also link the panel for Premiere Pro CC 7.x")
     cli.add_argument("--boris", action="store_true", help="also link Premiere's BorisFX program folders into AE")
     cli.add_argument("--dry-run", action="store_true")
     cli.add_argument("--unlink", action="store_true", help="remove managed links, keep all projects and renders")
@@ -177,7 +187,7 @@ def main():
                             for p in (pp, ae))):
         raise ValueError("install both applications in separate prefixes first")
     if args.influx or args.remove_influx:
-        if args.plugins or args.boris or args.unlink:
+        if args.plugins or args.boris or args.cep4 or args.unlink:
             cli.error("run importer changes separately from pairing")
         helper = args.premiere_repo.resolve() / "scripts/influx.py"
         if not helper.is_file():
