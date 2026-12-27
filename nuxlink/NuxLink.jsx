@@ -37,7 +37,7 @@
               job.fps >= 1 && job.fps <= 99)) throw Error("Unsupported composition settings.");
         for (var i = 0; i < rows.length; i++) {
             var p = rows[i].split("\t"), path = decodeURIComponent(p[0]);
-            if (p.length !== 5 || !/^Z:\/.+\.(mp4|m4v|mov|avi|mxf|mts|m2ts|webm|mkv|mpg|mpeg|r3d|braw|m2v|png|jpe?g|tiff?|exr|psd)$/i.test(path)
+            if (p.length !== 5 || !/^Z:\/.+\.(mp4|m4v|mov|avi|mxf|mts|m2ts|webm|mkv|mpg|mpeg|influx|r3d|braw|m2v|png|jpe?g|tiff?|exr|psd)$/i.test(path)
                 || /[\x00-\x1f]/.test(path) || !(+p[1] >= job.start && +p[2] > +p[1] &&
                     +p[2] <= job.end && +p[3] >= 0 && isFinite(+p[3])))
                 throw Error("Unsupported source or timing at clip " + (i + 1));
@@ -67,8 +67,8 @@
 
     function compose() {
         if (!list.selection) throw Error("Refresh and choose a selection first.");
-        var job = request(list.selection.job), tag = "NuxLink:" + job.id, i;
-        for (i = 1; i <= app.project.numItems; i++) {
+        var id = list.selection.job, tag = "NuxLink:" + id;
+        for (var total = app.project.numItems, i = 1; i <= total; i++) {
             var existing = app.project.item(i);
             if (existing instanceof CompItem && existing.comment === tag) {
                 existing.openInViewer();
@@ -76,10 +76,13 @@
                 return;
             }
         }
+        // Many cuts can reference one file on a slow mounted drive.
+        var job = request(id), files = {};
         for (i = 0; i < job.clips.length; i++) {
             var c = job.clips[i];
-            c.file = new File(c.path.replace(/%/g, "%25"));
-            if (!c.file.exists) throw Error("Offline: " + c.path);
+            if (files[c.path]) continue;
+            files[c.path] = new File(c.path.replace(/%/g, "%25"));
+            if (!files[c.path].exists) throw Error("Offline: " + c.path);
         }
         app.beginUndoGroup("NuxLink · Import Premiere clips");
         try {
@@ -90,7 +93,7 @@
             for (i = 0; i < job.clips.length; i++) {
                 c = job.clips[i];
                 if (!sources[c.path]) {
-                    var opts = new ImportOptions(c.file);
+                    var opts = new ImportOptions(files[c.path]);
                     opts.sequence = false;
                     if (opts.canImportAs(ImportAsType.FOOTAGE)) opts.importAs = ImportAsType.FOOTAGE;
                     sources[c.path] = app.project.importFile(opts);

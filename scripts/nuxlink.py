@@ -166,6 +166,9 @@ def main():
     cli.add_argument("--boris", action="store_true", help="also link Premiere's BorisFX program folders into AE")
     cli.add_argument("--dry-run", action="store_true")
     cli.add_argument("--unlink", action="store_true", help="remove managed links, keep all projects and renders")
+    imports = cli.add_mutually_exclusive_group()
+    imports.add_argument("--influx", type=Path, help="install a local Influx package in both editors")
+    imports.add_argument("--remove-influx", action="store_true", help="remove managed Influx files")
     args = cli.parse_args()
     pp, _ = settings("PRNUX", "premierenux")
     ae, app = settings("AEGNUX", "aegnux")
@@ -173,6 +176,17 @@ def main():
     if (pp == ae or not all((p / "drive_c").is_dir() and not (p / "drive_c").is_symlink()
                             for p in (pp, ae))):
         raise ValueError("install both applications in separate prefixes first")
+    if args.influx or args.remove_influx:
+        if args.plugins or args.boris or args.unlink:
+            cli.error("run importer changes separately from pairing")
+        helper = args.premiere_repo.resolve() / "scripts/influx.py"
+        if not helper.is_file():
+            raise ValueError("update PremiereNux or pass --premiere-repo")
+        action = ["--install", str(args.influx)] if args.influx else ["--remove"]
+        if args.dry_run:
+            action.append("--dry-run")
+        os.execv(sys.executable, [sys.executable, "-IB", str(helper), "--prefix", str(pp),
+                                 "--prefix", str(ae), *action])
     with contextlib.ExitStack() as stack:
         if not args.dry_run:
             for prefix in (pp, ae):

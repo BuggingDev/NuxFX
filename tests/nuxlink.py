@@ -45,6 +45,21 @@ class Pairing(unittest.TestCase):
                                 env=self.env, text=True, capture_output=True)
         self.assertEqual(result.returncode == 0, ok, result.stderr + result.stdout)
 
+    def test_importer_is_a_separate_action(self):
+        (self.repo / "scripts").mkdir()
+        helper = self.repo / "scripts/influx.py"
+        helper.write_text("import sys\nfrom pathlib import Path\n"
+                          "Path(__file__).with_suffix('.args').write_text('\\n'.join(sys.argv[1:]))")
+        self.pair("--influx", "test package.zip", "--dry-run")
+        prefixes = ["--prefix", str(self.pp), "--prefix", str(self.ae)]
+        self.assertEqual(helper.with_suffix(".args").read_text().splitlines(),
+                         prefixes + ["--install", "test package.zip", "--dry-run"])
+        self.pair("--remove-influx")
+        self.assertEqual(helper.with_suffix(".args").read_text().splitlines(),
+                         prefixes + ["--remove"])
+        self.pair("--influx", "test.zip", "--plugins", "both", ok=False)
+        self.assertFalse(self.store.exists())
+
     def test_pair(self):
         src = self.pp / "drive_c" / nuxlink.CORE
         dst = self.ae / "drive_c" / nuxlink.CORE
