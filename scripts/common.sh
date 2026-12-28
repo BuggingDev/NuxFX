@@ -9,7 +9,7 @@
 
 AEGNUX_CONFIG="${AEGNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/aegnux/aegnux.conf}"
 # Keys read from the config file. Other lines are ignored; doctor.sh reports them.
-AEGNUX_CONFIG_KEYS="AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_OPENCL AEGNUX_FORCE_DIRECTX_COMPUTE AEGNUX_VIRTUAL_DESKTOP AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES AEGNUX_WINE_VERSION WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
+AEGNUX_CONFIG_KEYS="AEGNUX_THREAD_HINTS AEGNUX_FORCE_ENGLISH AEGNUX_SHARED AEGNUX_NATIVE_LAUNCH AEGNUX_TIMER_SLACK_NS AEGNUX_PREFETCH_MB AEGNUX_CUDA_CACHE AEGNUX_GL_UPLOAD AEGNUX_FETCH_UCRT AEGNUX_PR_HOME AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_OPENCL AEGNUX_FORCE_DIRECTX_COMPUTE AEGNUX_VIRTUAL_DESKTOP AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES AEGNUX_WINE_VERSION WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
 if [ -f "$AEGNUX_CONFIG" ]; then
     while IFS= read -r _aegnux_line || [ -n "$_aegnux_line" ]; do
         _aegnux_line=${_aegnux_line%$'\r'}
@@ -43,6 +43,10 @@ AEGNUX_TEST_DIR="${AEGNUX_TEST_DIR:-$AEGNUX_HOME/tests}"
 # Runtime folder of the silent PulseAudio server that scripts/null_audio.sh starts, and of the
 # pid files of scripts/sound_keepalive.sh.
 AEGNUX_AUDIO_RUN="${AEGNUX_AUDIO_RUN:-$AEGNUX_HOME/audio/run}"
+aegnux_shared() {
+    [ "${AEGNUX_SHARED:-0}" = 1 ] || [ -f "$WINEPREFIX/.nuxfx-shared" ]
+}
+
 # Vulkan driver: auto (dzn on the Direct3D 12 route, the host's own driver elsewhere), dzn or system.
 AEGNUX_VULKAN="${AEGNUX_VULKAN:-auto}"
 # Where the GPU driver of the Direct3D 12 route installs its user-space libraries (libd3d12.so,
@@ -250,6 +254,11 @@ aegnux_win_user() {
     id -un
 }
 
+# Wine's Documents folder may point to a localized XDG directory such as Belgeler.
+aegnux_english_marker() {
+    printf '%s/drive_c/users/%s/Documents/ae_force_english.txt\n' "$WINEPREFIX" "$(aegnux_win_user)"
+}
+
 aegnux_ae_roaming() {
     echo "$WINEPREFIX/drive_c/users/$(aegnux_win_user)/AppData/Roaming/Adobe/After Effects"
 }
@@ -309,7 +318,10 @@ aegnux_get_pref() {
 # PIDs of this user's processes whose command line matches the pgrep pattern $1 and whose
 # environment has this prefix's WINEPREFIX. Other prefixes and other programs do not match.
 aegnux_prefix_pids() {
-    local pid
+    local pid helper="${AEGNUX_PR_HOME:-$HOME/.local/share/premierenux}/lib/premierenux-latency"
+    if [ "$1" = 'AfterFX[.]exe' ] && [ "${AEGNUX_NATIVE_LAUNCH:-1}" = 1 ] && aegnux_shared && [ -x "$helper" ]; then
+        "$helper" afterfx-pids && return 0
+    fi
     for pid in $(pgrep -u "$(id -u)" -f "$1" 2> /dev/null); do
         # (2> first: the error of a process that is gone, or one that is not ours, comes from the < redirection)
         if tr '\0' '\n' 2> /dev/null < "/proc/$pid/environ" | grep -qxF "WINEPREFIX=$WINEPREFIX"; then
@@ -392,13 +404,28 @@ aegnux_opencl_device_name() {
 # needs CUDA and stays unavailable).
 aegnux_amd_opencl_enabled() {
     [ "${AEGNUX_OPENCL:-1}" = 0 ] && return 1
-    [ "$(aegnux_host_gpu_vendor)" = AMD ] && aegnux_amd_opencl
+    aegnux_amd_opencl && [ "$(aegnux_host_gpu_vendor)" = AMD ]
 }
 
 aegnux_env() {
     export PATH="$WINE_BIN_DIR:$PATH"
     export WINEPREFIX
+    if [ "${AEGNUX_FORCE_ENGLISH:-0}" = 1 ]; then
+        export LANGUAGE=en_US:en
+        if LC_ALL=C locale -a 2>/dev/null | LC_ALL=C grep -Eix 'en_US\.utf-?8' >/dev/null; then
+            export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
+        fi
+    fi
     local overrides="mscoree,mshtml="
+    if aegnux_shared; then
+        overrides="$overrides;winemenubuilder.exe=d;d2d1,d3dcompiler_47=n,b"
+        if [ "$(aegnux_wine_driver)" = x11 ]; then
+            overrides="$overrides;winewayland.drv=d"
+        else
+            overrides="$overrides;winex11.drv=d"
+        fi
+        if [[ "$(aegnux_ae_version)" == 27.* ]]; then overrides="$overrides;ucrtbase=n,b"; fi
+    fi
     # AEGNUX_DISABLE_CUDA=1: AE gets no CUDA (nvcuda and nvcuvid are disabled), and dzn does
     # not query CUDA (DZN_DEBUG=nocudauuid, patch 18). AE then renders in software and
     # reports Advanced 3D as unsupported.
@@ -698,7 +725,7 @@ aegnux_wine_libs_missing() {
     ld=$(command -v ldconfig 2> /dev/null || echo /sbin/ldconfig)
     cache=$("$ld" -p 2> /dev/null) || return 0
     for s in $AEGNUX_WINE_SONAMES; do
-        printf '%s\n' "$cache" | grep -q "^[[:space:]]*$s ([^)]*x86-64" || echo "$s"
+        grep -q "^[[:space:]]*$s ([^)]*x86-64" <<< "$cache" || echo "$s"
     done
 }
 

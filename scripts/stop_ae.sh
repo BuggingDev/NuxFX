@@ -27,6 +27,8 @@ stop_matching() {
 }
 
 stop_matching "AfterFX[.]exe"
+# In a shared prefix, other applications own the server and crash handlers too.
+if aegnux_shared; then echo "AE stopped"; exit 0; fi
 stop_matching "AdobeCrashRepo[r]t"
 stop_matching "crashpad_handle[r]"
 

@@ -21,6 +21,10 @@ Adobe After Effects on Linux with Wine.
 
 ## Quick start
 
+Already use PremiereNux? Close both editors and [reuse its Wine prefix](GUIDE.md#share-premierenux).
+Run `./install.sh --shared --ae-zip "/path/to/After Effects.zip"` from this checkout.
+The [NuxApps desktop manager](https://github.com/BuggingDev/AdobeNuxApp) also supports this setup.
+
 Bring the `Support Files` folder from a licensed Windows installation of **After Effects 2024, 2026 or 2027**.
 For 2026 and 2027, keep the Windows drive mounted for the shared Adobe files and runtime.
 You’ll need x86-64 Linux and about 10 GB free.

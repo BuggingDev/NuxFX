@@ -44,7 +44,7 @@ TAB=$(printf '\t')
 #   Wayland driver is used when there is no X display, or with AEGNUX_WAYLAND=1
 #   (aegnux_wine_driver in common.sh).
 DRIVER=$(aegnux_wine_driver)
-if [ -f "$WINEPREFIX/user.reg" ] && ! grep -aq "^\"Graphics\"=\"$DRIVER\"" "$WINEPREFIX/user.reg" \
+if ! aegnux_shared && [ -f "$WINEPREFIX/user.reg" ] && ! grep -aq "^\"Graphics\"=\"$DRIVER\"" "$WINEPREFIX/user.reg" \
    && [ -x "$WINE_BIN_DIR/wine" ]; then
     (
         aegnux_env
@@ -88,6 +88,12 @@ set_db_pref() {
 # (aegnux_set_pref in common.sh).
 set_pref() { aegnux_set_pref "$@"; }
 
+if [ "${AEGNUX_FORCE_ENGLISH:-0}" = 1 ]; then
+    marker=$(aegnux_english_marker)
+    if [ -d "${marker%/*}" ] && [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
+        (umask 077; set -C; : > "$marker") || echo "Cannot create $marker" >&2
+    fi
+fi
 ROAMING=$(aegnux_ae_roaming)
 VERSION=$(aegnux_ae_version)
 AE_MAJOR=${VERSION%%.*}
@@ -107,6 +113,9 @@ printf '%s\n' "$DIRS" | while IFS= read -r dir; do
     DIR_MAJOR=${dir##*/}
     DIR_MAJOR=${DIR_MAJOR%%.*}
     case "$DIR_MAJOR" in ''|*[!0-9]*) DIR_MAJOR=$AE_MAJOR ;; esac
+    if [ "${AEGNUX_FORCE_ENGLISH:-0}" = 1 ] && [ "${dir##*/}" = "$VERSION" ]; then
+        set_db_pref "$dir/Debug Database.txt" ApplicationLanguage en_US en_US
+    fi
     if [ "${AEGNUX_DIRECTX_DISPLAY:-0}" != 1 ]; then
         set_db_pref "$dir/Debug Database.txt" DS.DisableDirectXDisplay true false
     elif grep -q "^DS\.DisableDirectXDisplay$TAB" "$dir/Debug Database.txt" 2> /dev/null; then

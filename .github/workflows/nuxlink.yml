@@ -11,6 +11,7 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          for file in install.sh scripts/common.sh scripts/launch_ae.sh; do bash -n "$file"; done
+          for file in install.sh scripts/common.sh scripts/launch_ae.sh scripts/build_launch.sh scripts/install_plugin.sh scripts/shared_ucrt.sh; do bash -n "$file"; done
           node --check < nuxlink/NuxLink.jsx
           python3 -IB tests/nuxlink.py
+          python3 -IB tests/shared_runtime.py

@@ -120,11 +120,13 @@ def pair(args, pp, ae, app, store):
         legacy = x86
     if args.cep4 or legacy.parent.is_dir() or cc.is_file():
         links[legacy] = panel
-    if args.plugins in ("premiere", "both"):
+    if pp == ae:
+        print("Shared Wine prefix: MediaCore and vendor folders are already available to both editors.")
+    if pp != ae and args.plugins in ("premiere", "both"):
         links.update(plugin_links(pr, fx))
-    if args.plugins in ("ae", "both"):
+    if pp != ae and args.plugins in ("ae", "both"):
         links.update(plugin_links(fx, pr))
-    if args.boris:
+    if pp != ae and args.boris:
         vendor = Path("Program Files/BorisFX")
         for source in sorted((pr / vendor).glob("* Adobe")):
             if source.is_dir() and not source.is_symlink():
@@ -183,9 +185,10 @@ def main():
     pp, _ = settings("PRNUX", "premierenux")
     ae, app = settings("AEGNUX", "aegnux")
     store = Path(os.environ.get("NUXLINK_HOME", Path.home() / ".local/share/nuxlink")).resolve()
-    if (pp == ae or not all((p / "drive_c").is_dir() and not (p / "drive_c").is_symlink()
-                            for p in (pp, ae))):
-        raise ValueError("install both applications in separate prefixes first")
+    prefixes = list(dict.fromkeys((pp, ae)))
+    if (not all((p / "drive_c").is_dir() and not (p / "drive_c").is_symlink()
+                            for p in prefixes)):
+        raise ValueError("install both applications first")
     if args.influx or args.remove_influx:
         if args.plugins or args.boris or args.cep4 or args.unlink:
             cli.error("run importer changes separately from pairing")
@@ -195,11 +198,10 @@ def main():
         action = ["--install", str(args.influx)] if args.influx else ["--remove"]
         if args.dry_run:
             action.append("--dry-run")
-        os.execv(sys.executable, [sys.executable, "-IB", str(helper), "--prefix", str(pp),
-                                 "--prefix", str(ae), *action])
+        os.execv(sys.executable, [sys.executable, "-IB", str(helper), *[v for p in prefixes for v in ("--prefix", str(p))], *action])
     with contextlib.ExitStack() as stack:
         if not args.dry_run:
-            for prefix in (pp, ae):
+            for prefix in prefixes:
                 lock = stack.enter_context(open(str(prefix) + ".plugins.lock", "a"))
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         pair(args, pp, ae, app, store)

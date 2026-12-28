@@ -4,7 +4,7 @@
 # Launches After Effects (24.6, 26.5 or 27.0) under Wine with the dzn ICD. The apiVersion layer is optional
 # (AEGNUX_APIVER_LAYER=1).
 #
-#   launch_ae.sh [SECONDS]   stop AE after SECONDS (default 0: no limit)
+#   launch_ae.sh [SECONDS] [AFTERFX ARGS...]   stop AE after SECONDS (default 0: no limit); extra arguments go to AfterFX.exe
 #
 # If After Effects is already running in this prefix, nothing is started. AEGNUX_RESTART=1
 # stops the running copy first; AE is then closed without saving. On the sound server of the Direct3D
@@ -16,7 +16,28 @@
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/common.sh"
+# Desktop entries and NuxApps share one network policy. Apply it before
+# starting Wine so a new wineserver and all editor children inherit it.
+if [ -e "$WINEPREFIX/.nuxapps-nuxfx.offline" ] && [ "${NUX_NETWORK_MODE:-}" != offline ]; then
+    net="$HOME/.local/share/nuxapps/nux-run"
+    if [ ! -x "$net" ]; then
+        echo "Offline mode requires the NuxApps network helper. Open NuxApps first." >&2
+        exit 125
+    fi
+    exec "$net" offline "$BASH" "${BASH_SOURCE[0]}" "$@"
+fi
 SECS=${1:-0}
+shift || true
+
+if aegnux_shared && [ "${AEGNUX_FETCH_UCRT:-0}" = 1 ] &&
+        [[ "$(aegnux_ae_version)" == 27.* ]] && grep -aq "Wine builtin DLL" "$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"; then
+    if ! "$HERE/shared_ucrt.sh" --download; then
+        msg="After Effects needs Microsoft UCRT. Close both editors and retry with internet access or run install.sh --shared --windows DIR."
+        echo "$msg" >&2
+        command -v notify-send >/dev/null && notify-send NuxFX "$msg"
+        exit 1
+    fi
+fi
 
 # NuxLink changes shared plug-in paths only while both editors are closed.
 if command -v flock >/dev/null && [ -d "$WINEPREFIX" ]; then
@@ -39,8 +60,15 @@ if [ -n "$RUNNING" ]; then
 fi
 # The server writes user.reg when it stops, which would undo the edits made by
 # clear_crash_state.sh. Stop it while no After Effects is running.
-"$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1 || true
-sleep 1
+if aegnux_shared; then
+    # A session lock belongs to this launcher. A Wine helper can outlive the editor.
+    exec {ae_lock}<"$AE_DIR" && flock -n "$ae_lock" || {
+        echo "After Effects is already starting in this prefix." >&2
+        exit 1
+    }
+elif "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1; then
+    timeout 8 "$WINE_BIN_DIR/wineserver" -w || exit 1
+fi
 "$HERE/clear_crash_state.sh" > /dev/null
 if [ "$(aegnux_wine_driver)" = wayland ]; then
     MISSING=$(aegnux_wayland_missing_symbols)
@@ -54,11 +82,19 @@ fi
 # RAM preview breaks on a sound server with an RDP sink unless something keeps its output awake (see
 # common.sh, aegnux_audio_plan, and doctor.sh, Audio). This script starts that and stops it again at the end,
 # also when it is interrupted.
-trap 'aegnux_audio_down' EXIT
+cleanup_ae() {
+    aegnux_audio_down
+    if [ -n "${plugin_lock:-}" ]; then flock -u "$plugin_lock"; fi
+    if [ -n "${ae_lock:-}" ]; then flock -u "$ae_lock"; fi
+}
+trap cleanup_ae EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM HUP
 aegnux_audio_up
 aegnux_env
+if aegnux_shared; then
+    export PRNUX_UI_TEXT="${PRNUX_UI_TEXT:-1}" PRNUX_SURFACE_FLUSH_MS="${PRNUX_SURFACE_FLUSH_MS:-1}"
+fi
 if [ "$(aegnux_vulkan_mode)" = dzn ] && [ ! -f "$VK_ICD_FILENAMES" ]; then
     echo "dzn ICD not found: $VK_ICD_FILENAMES" >&2
     echo "Run scripts/build_dzn.sh or set DZN_PREFIX; scripts/doctor.sh shows what is missing." >&2
@@ -73,24 +109,49 @@ TS=$(date +%Y%m%d_%H%M%S)
 LOGD="$AEGNUX_LOG_DIR/ae_$TS"
 mkdir -p "$LOGD"
 echo "$LOGD" > "$AEGNUX_LOG_DIR/LATEST"
-cd "$AE_DIR"
+cd "$AE_DIR" || exit 1
 
+command_line=()
+if [ "$SECS" -gt 0 ]; then command_line+=(timeout -s TERM "$SECS"); fi
+if [ "${AEGNUX_NATIVE_LAUNCH:-1}" = 1 ] && [ -x "$AEGNUX_HOME/lib/nuxfx-launch" ]; then
+    command_line+=("$AEGNUX_HOME/lib/nuxfx-launch")
+fi
+frames="${AEGNUX_PR_HOME:-$HOME/.local/share/premierenux}/lib/premierenux_frames.so"
+if aegnux_shared && [ "${AEGNUX_DISABLE_CUDA:-0}" != 1 ] && [ -f "$WINEPREFIX/drive_c/windows/system32/nvcuda.dll" ] &&
+        [ -f "$frames" ] && [[ "$frames" != *[[:space:]:]* ]]; then
+    export PRNUX_CUDA_CACHE="${AEGNUX_CUDA_CACHE:-0}" PRNUX_GL_UPLOAD="${AEGNUX_GL_UPLOAD:-0}"
+    if [ "$PRNUX_CUDA_CACHE" = 1 ] || [ "$PRNUX_GL_UPLOAD" = 1 ]; then
+        command_line+=(env "LD_PRELOAD=$frames${LD_PRELOAD:+:$LD_PRELOAD}")
+    fi
+fi
+command_line+=("$WINE_BIN_DIR/wine")
 VD_SIZE=$(aegnux_virtual_desktop)
 if [ -n "$VD_SIZE" ]; then
     # Wine virtual desktop: popup menus stay inside Wine's desktop window instead of becoming
     # compositor windows (on Hyprland each popup used to end the main window's fullscreen).
     echo "Launching in a Wine virtual desktop ($VD_SIZE); AEGNUX_VIRTUAL_DESKTOP=0 turns this off"
-    if [ "$SECS" -gt 0 ]; then
-        timeout -s TERM "$SECS" wine explorer /desktop=AfterEffects,"$VD_SIZE" AfterFX.exe > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
-    else
-        wine explorer /desktop=AfterEffects,"$VD_SIZE" AfterFX.exe > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
-    fi
-elif [ "$SECS" -gt 0 ]; then
-    timeout -s TERM "$SECS" wine AfterFX.exe > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
-else
-    wine AfterFX.exe > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null
+    command_line+=(explorer "/desktop=AfterEffects,$VD_SIZE")
 fi
+(
+    if [ -n "${ae_lock:-}" ]; then exec {ae_lock}<&-; fi
+    if [ -n "${plugin_lock:-}" ]; then exec {plugin_lock}>&-; fi
+    exec "${command_line[@]}" AfterFX.exe "$@"
+) > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
+editor=$!
+latency="${AEGNUX_PR_HOME:-$HOME/.local/share/premierenux}/lib/premierenux-latency"
+watcher=
+if aegnux_shared && [ "${AEGNUX_THREAD_HINTS:-0}" = 1 ] && [ -x "$latency" ] &&
+        [ "$SECS" = 0 ] && [ -z "$VD_SIZE" ]; then
+    "$latency" watch-ae "$editor" off > "$LOGD/threads.log" 2>&1 &
+    watcher=$!
+fi
+wait "$editor"
 rc=$?
+if [ -n "$watcher" ]; then
+    kill "$watcher" 2>/dev/null || true
+    wait "$watcher" 2>/dev/null || true
+fi
 echo "rc=$rc" > "$LOGD/rc"
-"$HERE/stop_ae.sh" > /dev/null 2>&1
+if ! aegnux_shared || [ "$rc" = 124 ]; then "$HERE/stop_ae.sh" > /dev/null 2>&1; fi
 echo "log directory: $LOGD (rc=$rc; 124 means the time limit ended)"
+exit "$rc"

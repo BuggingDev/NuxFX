@@ -2,8 +2,8 @@
 
 [NuxLink in PremiereNux](https://github.com/BuggingDev/PremiereNux/tree/main/nuxlink)
 sends a selection to this ScriptUI panel, preserving the original media and relative
-layer timing. A new render updates the linked item in Premiere. The two applications
-keep separate Wine runners, registries and preferences. No server is required.
+layer timing. A new render updates the linked item in Premiere. NuxFX can [reuse PremiereNux's Wine prefix](../GUIDE.md#share-premierenux)
+or pair existing standalone installations. No server is required.
 
 For an optional importer in both editors, see [Influx](../INFLUX.md).
 
@@ -21,7 +21,10 @@ without relinking, replace the timeline clip with the newly imported bin item.
 ## Pair and share effects
 
 Install both applications. Keep the two repositories side by side and close the editors.
-Run from the NuxFX checkout.
+In a shared prefix, run `scripts/nuxlink.py` from NuxFX to pair just the panels.
+Both hosts already see the same MediaCore and vendor folders.
+
+For two standalone prefixes, run from the NuxFX checkout.
 
 ```sh
 scripts/nuxlink.py --plugins both --dry-run
@@ -34,7 +37,7 @@ Effects. [Clip transfer, publishing and troubleshooting](https://github.com/Bugg
 
 | Option | Effect |
 | --- | --- |
-| No plug-in flags | Pair panels, keep plug-in folders separate |
+| No plug-in flags | Pair panels without adding effect links |
 | `--cep4` | Also link the panel under CEPServiceManager4 for a custom Premiere CC 7.x installation |
 | `--plugins premiere` | Share Premiere's eligible MediaCore effects with After Effects |
 | `--plugins ae` | Share After Effects' eligible MediaCore effects with Premiere |
@@ -48,7 +51,7 @@ Re-run pairing to discover new bundles. Unlink before moving or uninstalling eit
 Unlinking disconnects the `C:\NuxLink` paths until you pair again. Save renders separately
 before permanent removal.
 
-The tool shares top-level folders containing `.aex` effects and standalone `.aex` files.
+Between standalone prefixes the tool shares top-level folders containing `.aex` effects and standalone `.aex` files.
 It skips mixed Premiere importer bundles containing `.prm`, symbolic links and name conflicts.
 The host still decides whether an effect loads. Vendor dependencies, installer registry entries,
 licenses, CEP and UXP extensions and effect parameters are separate. Use the vendor installer
@@ -58,7 +61,7 @@ The default config files are `~/.config/aegnux/aegnux.conf` and
 `~/.config/premierenux/premierenux.conf`. Override with `AEGNUX_CONFIG`, `PRNUX_CONFIG`,
 `AEGNUX_PREFIX`, `PRNUX_PREFIX`, `AE_DIR` or `NUXLINK_HOME`. Use a private local workspace.
 The workspace holds the managed link list, drive mappings, source paths, job requests and
-renders. Both prefixes must have normal Wine drive mappings including Z: for the Linux root.
+renders. Each prefix must have normal Wine drive mappings including Z: for the Linux root.
 
 ## Render notifications
 

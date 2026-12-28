@@ -84,7 +84,10 @@ if [ -x "$WINE_BIN_DIR/wine" ]; then
     # install.sh installs the newest Wine TkG staging build (or the one AEGNUX_WINE_VERSION pins) and updates the runner
     # when it runs again; GitHub is asked here for the newest one.
     RUNNER_V=$("$WINE_BIN_DIR/wine" --version 2> /dev/null)
-    if [ -n "${AEGNUX_WINE_VERSION:-}" ]; then
+    if aegnux_shared; then
+        WANT=""
+        ok "Wine prefix and runner managed by PremiereNux"
+    elif [ -n "${AEGNUX_WINE_VERSION:-}" ]; then
         WANT=$AEGNUX_WINE_VERSION; WHY="pinned by AEGNUX_WINE_VERSION"
     else
         WANT=$(aegnux_wine_release | cut -d' ' -f1); WHY="the newest Wine TkG staging build"
@@ -92,7 +95,9 @@ if [ -x "$WINE_BIN_DIR/wine" ]; then
     case "$RUNNER_V" in
         # "wine --version" writes a release candidate without the hyphen (wine-12.0rc2 for the release 12.0-rc2)
         "wine-$WANT."*|"wine-$WANT "*|"wine-${WANT/-rc/rc}."*|"wine-${WANT/-rc/rc} "*) ok "Wine runner: $RUNNER_V ($WHY)" ;;
-        *) if [ -z "$WANT" ]; then
+        *) if aegnux_shared; then
+               ok "Wine runner: $RUNNER_V (PremiereNux)"
+           elif [ -z "$WANT" ]; then
                ok "Wine runner: $RUNNER_V (GitHub could not be asked for the newest build; tested: $AEGNUX_WINE_TESTED)"
            else
                warn "Wine runner: $RUNNER_V, but $WHY is $WANT: ./install.sh updates the runner"
@@ -102,8 +107,11 @@ else
     fail "no Wine runner at $WINE_BIN_DIR (set WINE_BIN_DIR)"
 fi
 if [ -x "$WINE_BIN_DIR/wine" ]; then
-    D2D_OUT=$("$AEGNUX_SCRIPTS_DIR/patch_wine_d2d1.sh" --check 2>&1); D2D_RC=$?
+    D2D_ARGS=()
+    if aegnux_shared; then D2D_ARGS+=("$AE_DIR/d2d1.dll"); fi
+    D2D_OUT=$("$AEGNUX_SCRIPTS_DIR/patch_wine_d2d1.sh" --check "${D2D_ARGS[@]}" 2>&1); D2D_RC=$?
     case "$D2D_RC" in
+        1) fail "Direct2D: $D2D_OUT" ;;
         0) ok "Direct2D: both fixes are in Wine's d2d1.dll (EndDraw for command lists; streaming a path geometry whose Close() failed; patches-wine/)" ;;
         4) warn "Direct2D: a fix is missing from Wine's d2d1.dll (After Effects 26 and newer show 'Direct2D Drawbot error' boxes, 27 stops before its first window): ./install.sh applies them" ;;
         *) while IFS= read -r l; do
@@ -143,10 +151,14 @@ if [ -f "$AE_DIR/AfterFX.exe" ]; then
             if [ -f "$UCRT" ] && ! grep -aq "Wine builtin DLL" "$UCRT" && ! aegnux_pe64_ok "$UCRT"; then
                 fail "C runtime: the ucrtbase.dll in the prefix (system32) is not a complete x86-64 DLL (a damaged copy from the Windows partition): every Wine program stops with \"error c000012f\"; run ./install.sh --windows DIR, which replaces or removes it"
             elif [ -f "$UCRT" ] && ! grep -aq "Wine builtin DLL" "$UCRT" \
-               && grep -q '"ucrtbase"="native' "$WINEPREFIX/user.reg" 2> /dev/null; then
+               && { aegnux_shared || grep -q '"ucrtbase"="native' "$WINEPREFIX/user.reg" 2> /dev/null; }; then
                 ok "C runtime: Microsoft's ucrtbase.dll is in the prefix and loaded for AfterFX.exe"
             else
-                warn "After Effects 27 needs the ucrtbase.dll of your Windows installation in the prefix (system32) and an override for AfterFX.exe, otherwise it exits about ten seconds after the start; run ./install.sh --windows DIR"
+                if aegnux_shared; then
+                    fail "Microsoft UCRT is missing. Close both editors, run scripts/shared_ucrt.sh --download or use --windows DIR."
+                else
+                    warn "After Effects 27 needs the ucrtbase.dll of your Windows installation in the prefix (system32) and an override for AfterFX.exe, otherwise it exits about ten seconds after the start; run ./install.sh --windows DIR"
+                fi
             fi ;;
     esac
 else
@@ -164,6 +176,9 @@ if [ -f "$AE_DIR/pdfl/Fonts/MyriadPro-Regular.otf" ]; then
     fi
 fi
 
+if [ -x "$AEGNUX_HOME/lib/nuxfx-launch" ] && [ "${AEGNUX_NATIVE_LAUNCH:-1}" = 1 ]; then
+    ok "Native launcher: timer slack ${AEGNUX_TIMER_SLACK_NS:-1} ns, read-ahead ${AEGNUX_PREFETCH_MB:-64} MiB"
+fi
 echo "Vulkan"
 if [ "$MODE" = dzn ]; then
     ICD=$(aegnux_dzn_icd)

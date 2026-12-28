@@ -89,6 +89,19 @@ class Pairing(unittest.TestCase):
         self.assertTrue((src / "Suite/Fx.aex").exists())
         self.assertTrue((self.store / "jobs/movie.avi").exists())
 
+    def test_shared_prefix(self):
+        self.env["AEGNUX_PREFIX"] = str(self.pp)
+        media = self.pp / "drive_c" / nuxlink.CORE
+        (media / "Effect.aex").write_bytes(b"MZ")
+        for _ in range(2):
+            self.pair("--plugins", "both", "--boris")
+        self.assertFalse((media / "Effect.aex").is_symlink())
+        self.assertTrue((self.pp / "drive_c/NuxLink").samefile(self.store / "jobs"))
+        self.assertTrue((self.app / nuxlink.PANEL).is_symlink())
+        self.pair("--unlink")
+        self.assertFalse((self.pp / "drive_c/NuxLink").exists())
+        self.assertTrue((media / "Effect.aex").is_file())
+
     def test_legacy_panel(self):
         legacy = self.pp / "drive_c" / nuxlink.CEP4
         self.pair("--cep4", "--dry-run")

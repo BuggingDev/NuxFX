@@ -16,6 +16,9 @@ MOVED=0
 for d in "$TEMP_ADOBE"/*/*/SentryIO-db; do
     [ -d "$d" ] || continue
     rel=${d#"$TEMP_ADOBE"/}
+    if aegnux_shared; then
+        case "$rel" in "After Effects/"*|AfterFX/*) ;; *) continue ;; esac
+    fi
     dest="$ARCHIVE/$(dirname "$rel" | tr '/' '_')"
     for f in "$d"/*.run "$d"/*.run.lock "$d"/last_crash; do
         [ -e "$f" ] || continue
@@ -26,7 +29,7 @@ for d in "$TEMP_ADOBE"/*/*/SentryIO-db; do
 done
 
 REG="$WINEPREFIX/user.reg"
-if [ -f "$REG" ]; then
+if ! aegnux_shared && [ -f "$REG" ]; then
     if [ -n "$(aegnux_prefix_pids '[w]ineserver')" ]; then
         echo "wineserver of this prefix is running: registry not changed" >&2
     else

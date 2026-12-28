@@ -12,6 +12,8 @@
 #     -y, --yes            take every default (needs an After Effects folder it can find,
 #                          or --ae-dir)
 #     --ae-dir DIR         After Effects "Support Files" folder (the one with AfterFX.exe)
+#     --ae-zip FILE        extract Support Files from a local ZIP without launching Setup
+#     --shared             reuse PremiereNux's installed Wine runner, prefix and MediaCore
 #     --windows DIR        folder that holds "Program Files" of your Windows installation (After Effects 26 and
 #                          newer also need its "Adobe Desktop Common" and the machine learning models of Roto Brush;
 #                          found by themselves next to --ae-dir)
@@ -31,10 +33,12 @@ set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 
 YES=0; DRY=0; FORCE=0; PACKAGES=1; CUDA=1; OPENCL=1; DZN=auto; PREBUILT=1
-OPT_HOME=""; OPT_AE=""; OPT_WIN=""; PLUGIN_DIRS=(); EXT_DIRS=()
+OPT_ZIP=""; SHARED=0; OPT_HOME=""; OPT_AE=""; OPT_WIN=""; PLUGIN_DIRS=(); EXT_DIRS=()
 while [ $# -gt 0 ]; do
     case "$1" in
         -y|--yes) YES=1 ;;
+        --shared) SHARED=1 ;;
+        --ae-zip) OPT_ZIP=${2:?--ae-zip requires a file}; shift ;;
         --ae-dir) OPT_AE=${2:-}; shift ;;
         --windows) OPT_WIN=${2:-}; shift ;;
         --plugins) PLUGIN_DIRS+=("${2:-}"); shift ;;
@@ -47,7 +51,7 @@ while [ $# -gt 0 ]; do
         --build-from-source) PREBUILT=0 ;;
         --force) FORCE=1 ;;
         --dry-run) DRY=1 ;;
-        -h|--help) sed -n '5,29p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '5,31p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     esac
     shift
@@ -128,6 +132,31 @@ fix_ae_path() {
 }
 
 head1 "NuxFX installer"
+[ -z "$OPT_ZIP" ] || [ -z "$OPT_AE" ] || die "choose either --ae-dir or --ae-zip"
+if [ "$SHARED" = 1 ] || [ "${AEGNUX_SHARED:-0}" = 1 ]; then
+    export AEGNUX_SHARED=1
+    SHARED=1
+    pr_config=${PRNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/premierenux/premierenux.conf}
+    pr_value() { sed -n "s/^$1=//p" "$pr_config" 2>/dev/null | head -1; }
+    PR_ROOT=$(pr_value PRNUX_HOME)
+    PR_ROOT=${PR_ROOT:-$HOME/.local/share/premierenux}
+    WINEPREFIX=$(pr_value WINEPREFIX)
+    WINEPREFIX=${WINEPREFIX:-$PR_ROOT/wineprefix}
+    WINE_BIN_DIR=$(pr_value WINE_BIN_DIR)
+    WINE_BIN_DIR=${WINE_BIN_DIR:-$PR_ROOT/runner/bin}
+    PP=$(pr_value PP_DIR)
+    [ -f "$PP/Adobe Premiere Pro.exe" ] && [ -f "$WINEPREFIX/system.reg" ] &&
+        [ -x "$WINE_BIN_DIR/wine" ] && [ -d "$WINEPREFIX/drive_c" ] ||
+        die "Install PremiereNux first (checked $pr_config)"
+    WINEPREFIX=$(realpath -e -- "$WINEPREFIX") || die "invalid Premiere prefix"
+    [ "$AEGNUX_HOME" != "$PR_ROOT" ] || die "Use a separate settings folder for NuxFX"
+    export WINEPREFIX WINE_BIN_DIR
+    PACKAGES=0
+    DZN=0
+    say "  Shared PremiereNux prefix: $WINEPREFIX"
+elif [ -e "$WINEPREFIX/.nuxfx-shared" ] || compgen -G "$WINEPREFIX/drive_c/Program Files/Adobe/Adobe Premiere Pro */Adobe Premiere Pro.exe" >/dev/null; then
+    die "PremiereNux detected in this prefix. Use --shared to keep its runner and runtime."
+fi
 if is_d3d12_host; then
     ENVNAME="Direct3D 12 route"
     [ "$DZN" = auto ] && DZN=1
@@ -152,7 +181,13 @@ fi
 
 head1 "1. After Effects"
 AE_SRC=""
-if [ -n "$OPT_AE" ]; then
+if [ -n "$OPT_ZIP" ] && [ ! -f "$AE_DIR/AfterFX.exe" ]; then
+    [ ! -e "$AE_DIR" ] && [ ! -L "$AE_DIR" ] || die "choose a new AE_DIR for ZIP extraction"
+    AE_V=$(python3 -IB "$HERE/scripts/ae_payload.py" "$OPT_ZIP" --version) || die "invalid AE ZIP"
+    AE_SRC=$OPT_ZIP
+elif [ -n "$OPT_ZIP" ] && [ "$FORCE" = 1 ]; then
+    die "ZIP extraction never overwrites an existing AE_DIR"
+elif [ -n "$OPT_AE" ]; then
     AE_SRC=$(fix_ae_path "$OPT_AE")
 elif [ -f "$AE_DIR/AfterFX.exe" ] && [ "$FORCE" = 0 ]; then
     AE_SRC=$AE_DIR
@@ -187,8 +222,10 @@ else
         AE_SRC=$(fix_ae_path "$(ask_dir "  Folder" "")")
     done
 fi
-[ -f "$AE_SRC/AfterFX.exe" ] || die "AfterFX.exe not found in: $AE_SRC"
-AE_V=$(aegnux_product_version "$AE_SRC")
+if [ -z "$OPT_ZIP" ] || [ "$AE_SRC" != "$OPT_ZIP" ]; then
+    [ -f "$AE_SRC/AfterFX.exe" ] || die "AfterFX.exe not found in: $AE_SRC"
+    AE_V=$(aegnux_product_version "$AE_SRC")
+fi
 good "After Effects folder: $AE_SRC (version ${AE_V:-unknown})"
 case "$AE_V" in 24.6*|26.5*|27.0*) ;; *) note "only 24.6.x, 26.5.x and 27.0.x were tested; other versions may not start" ;; esac
 
@@ -289,6 +326,11 @@ if [ "$PACKAGES" = 1 ] && [ "$MAPS" -lt 1048576 ] 2> /dev/null; then RAISE_MAPS=
 # (AEGNUX_WINE_TESTED) when GitHub cannot be asked. WINE_LOOKED_UP=0 then, and the runner step asks again (curl and
 # python3 may only be there after the system packages).
 resolve_wine() {
+    if [ "$SHARED" = 1 ]; then
+        WINE_VER=$("$WINE_BIN_DIR/wine" --version)
+        WINE_HOW="managed by PremiereNux"
+        return
+    fi
     local rel=""
     if [ -n "${AEGNUX_WINE_VERSION:-}" ]; then
         rel=$(aegnux_wine_release "$AEGNUX_WINE_VERSION") && WINE_HOW="pinned by AEGNUX_WINE_VERSION"
@@ -316,12 +358,20 @@ head1 "Plan"
 say "  Install folder    $AEGNUX_HOME"
 say "  After Effects     $AE_SRC"
 if [ "$AE_MAJOR" -ge 26 ]; then
-    say "  Desktop Common    ${ADC_SRC:-not found (pass --windows DIR)}"
-    say "  Roto Brush models ${ML_SRC:-not found (pass --windows DIR)}"
+    if [ -d "$ADC_DST/NGL" ]; then say "  Desktop Common    installed"; else say "  Desktop Common    ${ADC_SRC:-not found (pass --windows DIR)}"; fi
+    if [ -n "$OPT_ZIP" ]; then say "  Roto Brush models check ZIP if missing"; else say "  Roto Brush models ${ML_SRC:-check prefix}"; fi
 fi
 say "  System packages   $([ "$PACKAGES" = 1 ] && echo yes || echo skipped)"
 say "  Memory mappings   $([ "$RAISE_MAPS" = 1 ] && echo "vm.max_map_count $MAPS, raised to 1048576 (sudo, /etc/sysctl.d/99-nuxfx.conf)" || echo "vm.max_map_count $MAPS, left alone")"
-say "  Wine runner       $WINE_VER ($WINE_HOW, checked by SHA-256)"
+if [ "$SHARED" = 1 ]; then
+    say "  Wine runner       $WINE_VER ($WINE_HOW)"
+    say "  MediaCore         $PLUG_DEST (shared)"
+    if [ "$AE_MAJOR" = 27 ] && [ -n "$OPT_ZIP" ] && [ "${AEGNUX_FETCH_UCRT:-1}" = 1 ]; then
+        say "  Microsoft UCRT    download and verify on first launch if missing"
+    fi
+else
+    say "  Wine runner       $WINE_VER ($WINE_HOW, checked by SHA-256)"
+fi
 if [ "$DZN" = 1 ] && [ "$PREBUILT" = 1 ]; then
     MESA_PLAN="prebuilt package of this project (SHA-256 checked); built from source when none fits"
 elif [ "$DZN" = 1 ]; then
@@ -355,6 +405,7 @@ mkdir -p "$AEGNUX_HOME/downloads" "$AEGNUX_LOG_DIR"
 LOG="$AEGNUX_LOG_DIR/install_$(date +%Y%m%d_%H%M%S).log"
 say "  log: $LOG"
 STEP=0; TOTAL=16
+[ "$SHARED" = 0 ] || TOTAL=10
 step() { STEP=$((STEP + 1)); head1 "[$STEP/$TOTAL] $*"; }
 # run DESCRIPTION CMD...: output goes to the log; on failure the tail is shown
 run() {
@@ -538,6 +589,13 @@ if [ "$RAISE_MAPS" = 1 ]; then
 fi
 if [ "$NEED_BUILD" = 1 ]; then ensure_meson; fi
 
+if [ "$SHARED" = 1 ]; then
+    exec {plugin_lock}>>"$WINEPREFIX.plugins.lock" && flock -xn "$plugin_lock" ||
+        die "Close both editors and plug-in installers first"
+    [ -z "$(aegnux_prefix_pids 'Adobe Premiere Pro[.]exe|AfterFX[.]exe')" ] || die "Close both editors first"
+    step "Shared Wine runtime (PremiereNux)"
+    good "Reusing $WINE_BIN_DIR and $WINEPREFIX"
+else
 step "Wine runner"
 [ "$WINE_LOOKED_UP" = 1 ] || resolve_wine
 RUNNER_V=""
@@ -636,6 +694,8 @@ else
     good "not needed here"
 fi
 
+fi
+
 # keep the locations for the other scripts
 mkdir -p "$(dirname "$AEGNUX_CONFIG")"
 touch "$AEGNUX_CONFIG"
@@ -649,7 +709,14 @@ if [ "$AMD_OPENCL" = 1 ] && aegnux_rocm_opencl_icd > /dev/null; then
     echo "AEGNUX_OPENCL=1" >> "$AEGNUX_CONFIG"
     export AEGNUX_OPENCL=1
 fi
-for kv in "AEGNUX_HOME=$AEGNUX_HOME" "AE_DIR=$AE_DIR" "WINE_BIN_DIR=$WINE_BIN_DIR" "WINEPREFIX=$WINEPREFIX"; do
+if [ "$AE_MAJOR" = 27 ] && [ -n "$OPT_ZIP" ] && ! grep -q '^AEGNUX_FORCE_ENGLISH=' "$AEGNUX_CONFIG"; then
+    printf 'AEGNUX_FORCE_ENGLISH=%s\n' "${AEGNUX_FORCE_ENGLISH:-1}" >> "$AEGNUX_CONFIG"
+    export AEGNUX_FORCE_ENGLISH="${AEGNUX_FORCE_ENGLISH:-1}"
+fi
+if [ "$SHARED" = 1 ] && [ "$AE_MAJOR" = 27 ] && [ -n "$OPT_ZIP" ] && ! grep -q '^AEGNUX_FETCH_UCRT=' "$AEGNUX_CONFIG"; then
+    printf 'AEGNUX_FETCH_UCRT=%s\n' "${AEGNUX_FETCH_UCRT:-1}" >> "$AEGNUX_CONFIG"
+fi
+for kv in "AEGNUX_PR_HOME=${PR_ROOT:-}" "AEGNUX_SHARED=$SHARED" "AEGNUX_HOME=$AEGNUX_HOME" "AE_DIR=$AE_DIR" "WINE_BIN_DIR=$WINE_BIN_DIR" "WINEPREFIX=$WINEPREFIX"; do
     sed -i "/^${kv%%=*}=/d" "$AEGNUX_CONFIG"
     printf '%s\n' "$kv" >> "$AEGNUX_CONFIG"
 done
@@ -665,6 +732,7 @@ prefix_complete() {
         && [ -f "$WINEPREFIX/drive_c/windows/syswow64/kernel32.dll" ]
 }
 
+if [ "$SHARED" = 0 ]; then
 step "Wine prefix"
 # A ucrtbase.dll in system32 that is neither Wine's nor a complete DLL (an earlier version of this installer could leave
 # one, see the step "C runtime of After Effects 2027") stops every Wine program, wineboot included, so it is replaced by
@@ -741,7 +809,13 @@ else
     good "skipped"
 fi
 
+fi
+
 step "After Effects files"
+if [ -n "$OPT_ZIP" ] && [ "$AE_SRC" = "$OPT_ZIP" ]; then
+    run "extracting Support Files" python3 -IB "$HERE/scripts/ae_payload.py" "$OPT_ZIP" "$AE_DIR"
+    AE_SRC=$AE_DIR
+fi
 if [ "$AE_SRC" = "$AE_DIR" ] || { [ -f "$AE_DIR/AfterFX.exe" ] && [ "$FORCE" = 0 ]; }; then
     good "already in $AE_DIR"
 else
@@ -757,7 +831,16 @@ else
 fi
 # Also repairs an earlier copy whose files are read-only.
 chmod -R u+rwX,go+rX "$AE_DIR" 2> /dev/null || true
-if [ -f "$AE_DIR/CEPHtmlEngine/d3dcompiler_47.dll" ]; then
+if [ "$SHARED" = 1 ]; then
+    # Keep both Direct2D fixes and Adobe's compiler local to After Effects.
+    d2d="$AE_DIR/d2d1.dll"
+    [ ! -e "$d2d" ] || grep -aq "Wine builtin DLL" "$d2d" || die "refusing to replace $d2d"
+    run "local Direct2D" install -m644 "$WINE_BIN_DIR/../lib/wine/x86_64-windows/d2d1.dll" "$d2d"
+    run "After Effects Direct2D fixes" "$HERE/scripts/patch_wine_d2d1.sh" "$d2d"
+    if [ -f "$AE_DIR/CEPHtmlEngine/d3dcompiler_47.dll" ] && [ ! -e "$AE_DIR/d3dcompiler_47.dll" ]; then
+        run "local compiler" ln -s CEPHtmlEngine/d3dcompiler_47.dll "$AE_DIR/d3dcompiler_47.dll"
+    fi
+elif [ -f "$AE_DIR/CEPHtmlEngine/d3dcompiler_47.dll" ]; then
     run "Adobe's d3dcompiler_47 for Advanced 3D" cp "$AE_DIR/CEPHtmlEngine/d3dcompiler_47.dll" "$SYS32/d3dcompiler_47.dll"
 else
     note "CEPHtmlEngine/d3dcompiler_47.dll not found: Advanced 3D needs it"
@@ -796,6 +879,8 @@ if [ "$AE_MAJOR" -lt 26 ]; then
     good "not needed for this After Effects version"
 elif compgen -G "$ML_DST/*/*/module" > /dev/null && [ "$FORCE" = 0 ]; then
     good "found: $ML_DST"
+elif [ -n "$OPT_ZIP" ] && [ -f "$OPT_ZIP" ] && [ "$ML_VER" = 27.0 ] && [ -z "$ML_SRC" ]; then
+    run "Object Mask models from ZIP" python3 -IB "$HERE/scripts/ae_payload.py" "$OPT_ZIP" --models "$WINEPREFIX/drive_c/$ML_REL"
 elif [ -n "$ML_SRC" ]; then
     mkdir -p "$ML_DST"
     if have rsync; then
@@ -818,7 +903,7 @@ extract_vcruntime140_1() { # VC_redist.x64.exe -> $AE_DIR/vcruntime140_1.dll
     local t
     t=$(mktemp -d) || return 1
     # cabextract warns about extra bytes at the end of the cabinet; the hash of the file decides
-    cabextract -q -d "$t" -F a12 "$DL/vc_redist.x64.exe" || true
+    cabextract -q -d "$t" -F a12 "$1" || true
     cabextract -q -d "$t" -F vcruntime140_1.dll_amd64 "$t/a12" || true
     if [ "$(sha256sum "$t/vcruntime140_1.dll_amd64" 2> /dev/null | cut -c1-64)" != "$AEGNUX_VCRUNTIME140_1_SHA" ]; then
         rm -rf "$t"
@@ -833,8 +918,14 @@ if [ "$AE_MAJOR" -lt 26 ]; then
 elif [ "$(sha256sum "$AE_DIR/vcruntime140_1.dll" 2> /dev/null | cut -c1-64)" = "$AEGNUX_VCRUNTIME140_1_SHA" ] && [ "$FORCE" = 0 ]; then
     good "found: $AE_DIR/vcruntime140_1.dll"
 else
-    fetch "$VCR_URL" "$DL/vc_redist.x64.exe" "$VCR_SHA"
-    run "unpacking vcruntime140_1.dll" extract_vcruntime140_1
+    cache="${XDG_CACHE_HOME:-$HOME/.cache}/winetricks/vcrun2022/vc_redist.x64.exe"
+    if [ "$(sha256sum "$cache" 2>/dev/null | cut -c1-64)" = "$VCR_SHA" ]; then
+        vcr_file=$cache
+    else
+        vcr_file="$DL/vc_redist.x64.exe"
+        fetch "$VCR_URL" "$vcr_file" "$VCR_SHA"
+    fi
+    run "unpacking vcruntime140_1.dll" extract_vcruntime140_1 "$vcr_file"
 fi
 
 step "C runtime of After Effects 2027"
@@ -865,7 +956,14 @@ copy_ucrtbase() { # SRC: copy by reading, check the copy, then put it in place
     rm -f "$UCRT_DST.new"
     return 1
 }
-if [ "$AE_MAJOR" -lt 27 ]; then
+if [ "$SHARED" = 1 ] && [ "$AE_MAJOR" -ge 27 ]; then
+    if [ -n "${WIN_ROOT:-}" ] && [ -f "$WIN_ROOT/Windows/System32/ucrtbase.dll" ] &&
+            ! [ "$WIN_ROOT/Windows/System32/ucrtbase.dll" -ef "$SYS32/ucrtbase.dll" ]; then
+        run "Microsoft C runtime" env AEGNUX_UCRT_LOCK_FD="$plugin_lock" "$HERE/scripts/shared_ucrt.sh" "$WIN_ROOT/Windows/System32/ucrtbase.dll"
+    elif grep -aq "Wine builtin DLL" "$SYS32/ucrtbase.dll"; then
+        note "Microsoft UCRT required. Use --windows DIR or scripts/shared_ucrt.sh --download."
+    fi
+elif [ "$AE_MAJOR" -lt 27 ]; then
     good "not needed for this After Effects version"
 else
     if [ -z "${WIN_ROOT:-}" ]; then
@@ -896,6 +994,10 @@ else
     fi
 fi
 
+if [ "$SHARED" = 1 ]; then
+    touch "$WINEPREFIX/.nuxfx-shared" || die "cannot mark shared prefix"
+fi
+soft "building native launcher" "$HERE/scripts/build_launch.sh"
 step "Plugins and extensions"
 copy_in() { # SRC DEST
     mkdir -p "$2"
@@ -907,7 +1009,7 @@ if [ ${#PLUGIN_DIRS[@]} -eq 0 ] && [ ${#EXT_DIRS[@]} -eq 0 ]; then
 fi
 for d in "${PLUGIN_DIRS[@]}"; do run "plugins from $d" copy_in "$d" "$PLUG_DEST"; done
 for d in "${EXT_DIRS[@]}"; do run "extensions from $d" copy_in "$d" "$CEP_DEST"; done
-chmod -R u+rwX,go+rX "$PLUG_DEST" "$CEP_DEST" "$CEP_USER_DEST" 2> /dev/null || true
+[ "$SHARED" = 1 ] || chmod -R u+rwX,go+rX "$PLUG_DEST" "$CEP_DEST" "$CEP_USER_DEST" 2> /dev/null || true
 
 step "Settings and menu entry"
 run "AE preferences" "$HERE/scripts/ae_prefs.sh"
@@ -918,9 +1020,10 @@ cat > "$APPS/nuxfx-after-effects.desktop" <<EOF
 Type=Application
 Name=After Effects (NuxFX)
 Comment=Adobe After Effects under Wine
-Exec=$HERE/scripts/launch_ae.sh
+Exec="$HERE/scripts/launch_ae.sh"
 Terminal=false
-Categories=Graphics;AudioVideo;
+Icon=$HERE/assets/readme/icon.svg
+Categories=AudioVideo;Video;AudioVideoEditing;
 EOF
 good "menu entry: $APPS/nuxfx-after-effects.desktop"
 

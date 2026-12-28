@@ -51,6 +51,44 @@ skipped when you run it again. Options: `./install.sh --help`. Update: `git pull
 `~/.config/aegnux` and the menu entry. The same steps by hand:
 [docs/manual-installation.md](docs/manual-installation.md).
 
+## Share PremiereNux
+
+Install PremiereNux first and use current versions of both launchers. Close both editors.
+From the NuxFX checkout, use a trusted ZIP from your licensed installation, or substitute
+`--ae-dir "/path/to/Support Files"`. The ZIP reader accepts a Support Files tree or the
+nested AEFT 27 payload and can extract the optional Object Mask models. It skips Setup.
+
+```sh
+./install.sh --shared --ae-zip "/path/to/After Effects.zip" --dry-run
+./install.sh --shared --ae-zip "/path/to/After Effects.zip"
+scripts/nuxlink.py
+scripts/launch_ae.sh
+```
+
+The PremiereNux configuration supplies the Wine runner, prefix, registry and MediaCore folder.
+NuxFX keeps its own settings and logs. Its Direct2D fixes live next to AfterFX.exe.
+The shared prefix needs Adobe Desktop Common. Supply a Windows drive with `--windows DIR`
+if required. Keep Premiere closed for the first launch of After Effects 27. Shared ZIP installs
+default to `AEGNUX_FETCH_UCRT=1`. When the prefix still uses Wine's C runtime, NuxFX downloads
+a Microsoft redistributable over HTTPS, verifies its SHA-256 and extracts the x64 UCRT with
+`cabextract`. It backs up the Wine DLL in system32 and sets per-process Wine overrides.
+Use `--windows DIR` for a local System32 copy. Set `AEGNUX_FETCH_UCRT=0` to disable the download.
+
+With both editors closed, run `scripts/install_plugin.sh --list`, install a trusted file or
+folder with `scripts/install_plugin.sh PATH`, or move an item to a backup with
+`scripts/install_plugin.sh --remove NAME`. Supported inputs include .aex bundles, ZIP, AEFT
+CEP panels (.zxp), ScriptUI scripts (.jsx and .jsxbin) and .ffx presets. Shared Windows
+installers use the PremiereNux helper, which can create a full prefix backup. MediaCore
+changes affect both editors. Compatibility and activation depend on the vendor and host.
+
+The optional C launcher sets timer slack and requests up to 64 MiB of startup file read-ahead.
+Set `AEGNUX_NATIVE_LAUNCH=0` to disable it. To try PremiereNux's frame library with NVIDIA,
+enable `AEGNUX_CUDA_CACHE=1` or `AEGNUX_GL_UPLOAD=1` in `~/.config/aegnux/aegnux.conf`.
+Both switches are experimental. Disable them if frames display incorrectly.
+
+Before removing either checkout, close both editors and run `scripts/nuxlink.py --unlink`.
+Keep the shared prefix and runner while either editor uses them.
+
 ## What works
 
 | Feature | Status |
