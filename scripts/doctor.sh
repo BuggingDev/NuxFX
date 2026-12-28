@@ -227,9 +227,13 @@ if [ "$MODE" = dzn ]; then
         if [ -e "$l" ]; then ok "$l"; else fail "$l missing (Direct3D 12 runtime of the GPU driver)"; fi
     done
 elif have vulkaninfo; then
-    DEVS=$(vulkaninfo --summary 2>/dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*//p')
+    DEVS=$(timeout -k 1 5 vulkaninfo --summary 2>/dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*//p')
     if [ -z "$DEVS" ]; then
-        fail "no Vulkan device found; install the Vulkan driver for your GPU"
+        if [ ! -d /dev/dri ] && [ ! -e /dev/nvidiactl ] && ! is_d3d12_host; then
+            fail "No GPU device nodes are visible to this session. Vulkan cannot access the GPU."
+        else
+            fail "No Vulkan device found. Check GPU permissions and the Vulkan driver."
+        fi
     else
         printf '%s\n' "$DEVS" | while IFS= read -r d; do ok "Vulkan device: $d"; done
         if ! printf '%s\n' "$DEVS" | grep -qiv 'llvmpipe\|lavapipe\|swiftshader'; then
@@ -243,7 +247,7 @@ fi
 if ! is_d3d12_host; then
     echo "OpenGL (host driver)"
     if have glxinfo; then
-        GLR=$(glxinfo 2>/dev/null | sed -n 's/^OpenGL renderer string: //p' | head -n 1)
+        GLR=$(timeout -k 1 5 glxinfo 2>/dev/null | sed -n 's/^OpenGL renderer string: //p' | head -n 1)
         case "$GLR" in
             *llvmpipe*|*softpipe*) warn "OpenGL renderer is software ($GLR): Wine's panel drawing falls back to the CPU; install the Mesa DRI driver for your GPU" ;;
             "") warn "no OpenGL renderer reported by glxinfo" ;;
@@ -391,7 +395,7 @@ else
     while IFS=$'\t' read -r ven name; do
         case "$ven" in
             1414) warn "GPU: $name, a software adapter: the host gives this route no GPU (its GPU driver is missing or too old), so everything runs on the CPU" ;;
-            *) ok "GPU: $name ($(aegnux_gpu_vendor_name "$ven"))" ;;
+            *) ok "Wine registry GPU: $name ($(aegnux_gpu_vendor_name "$ven"))" ;;
         esac
     done <<< "$GPUS"
 fi
@@ -416,7 +420,16 @@ if [ -z "$CUDA_LIB" ]; then
 elif [ "${AEGNUX_DISABLE_CUDA:-0}" = 1 ]; then
     ok "CUDA hidden from AE: nvcuda and nvcuvid are disabled, and launch_ae.sh sets DZN_DEBUG=nocudauuid so dzn does not query CUDA. $NO_CUDA_RENDER"
 elif [ -e "$SYS32/nvcuda.dll" ]; then
-    ok "CUDA available to AE ($CUDA_LIB)"
+    probe="$AEGNUX_HOME/lib/nuxfx-launch"
+    if [ -x "$probe" ]; then
+        if gpu=$(timeout -k 1 4 "$probe" --gpu 2>&1); then
+            ok "CUDA driver and Wine bridge detected ($CUDA_LIB). $gpu"
+        else
+            warn "CUDA bridge installed, but the driver probe failed (status $?). $gpu"
+        fi
+    else
+        warn "CUDA libraries installed, device access unverified. Run scripts/build_launch.sh."
+    fi
     if [ "${AEGNUX_DIRECTX_DISPLAY:-0}" = 1 ]; then
         warn "AEGNUX_DIRECTX_DISPLAY=1: the Composition panel stays empty while CUDA is in use"
     else

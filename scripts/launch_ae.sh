@@ -29,8 +29,9 @@ fi
 SECS=${1:-0}
 shift || true
 
+ae_version=$(aegnux_ae_version)
 if aegnux_shared && [ "${AEGNUX_FETCH_UCRT:-0}" = 1 ] &&
-        [[ "$(aegnux_ae_version)" == 27.* ]] && grep -aq "Wine builtin DLL" "$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"; then
+        [[ "$ae_version" == 27.* ]] && grep -aq "Wine builtin DLL" "$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"; then
     if ! "$HERE/shared_ucrt.sh" --download; then
         msg="After Effects needs Microsoft UCRT. Close both editors and retry with internet access or run install.sh --shared --windows DIR."
         echo "$msg" >&2
@@ -69,6 +70,44 @@ if aegnux_shared; then
 elif "$WINE_BIN_DIR/wineserver" -k > /dev/null 2>&1; then
     timeout 8 "$WINE_BIN_DIR/wineserver" -w || exit 1
 fi
+# RAM preview breaks on a sound server with an RDP sink unless something keeps its output awake (see
+# common.sh, aegnux_audio_plan, and doctor.sh, Audio). This script starts that and stops it again at the end,
+# also when it is interrupted.
+prefetch=
+watcher=
+editor=
+native=
+if [ "${AEGNUX_NATIVE_LAUNCH:-1}" = 1 ] && [ -x "$AEGNUX_HOME/lib/nuxfx-launch" ]; then
+    native="$AEGNUX_HOME/lib/nuxfx-launch"
+fi
+cleanup_ae() {
+    local pid
+    trap '' INT TERM HUP
+    # A short-lived worker may have finished hours ago. Only signal live
+    # jobs owned by this shell, never a new process using its old PID.
+    for pid in $(jobs -pr); do
+        if [[ $pid == "$watcher" || $pid == "$prefetch" || $pid == "$editor" ]]; then
+            kill -TERM "$pid" 2>/dev/null || true
+        fi
+    done
+    for pid in "$watcher" "$prefetch" "$editor"; do
+        if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || true; fi
+    done
+    aegnux_audio_down
+    if [ -n "${plugin_lock:-}" ]; then flock -u "$plugin_lock"; fi
+    if [ -n "${ae_lock:-}" ]; then flock -u "$ae_lock"; fi
+}
+trap cleanup_ae EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM HUP
+if aegnux_shared; then
+    media_core="$WINEPREFIX/drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore"
+    [ -d "$media_core" ] && export AEGNUX_MEDIA_CORE="$media_core"
+fi
+if [ -n "$native" ] && [ "${AEGNUX_PREFETCH_MB:-64}" != 0 ]; then
+    (cd "$AE_DIR" && exec "$native" --prefetch "$$") </dev/null >/dev/null 2>&1 &
+    prefetch=$!
+fi
 "$HERE/clear_crash_state.sh" > /dev/null
 if [ "$(aegnux_wine_driver)" = wayland ]; then
     MISSING=$(aegnux_wayland_missing_symbols)
@@ -78,20 +117,10 @@ if [ "$(aegnux_wine_driver)" = wayland ]; then
         exit 1
     fi
 fi
-"$HERE/ae_prefs.sh"
-# RAM preview breaks on a sound server with an RDP sink unless something keeps its output awake (see
-# common.sh, aegnux_audio_plan, and doctor.sh, Audio). This script starts that and stops it again at the end,
-# also when it is interrupted.
-cleanup_ae() {
-    aegnux_audio_down
-    if [ -n "${plugin_lock:-}" ]; then flock -u "$plugin_lock"; fi
-    if [ -n "${ae_lock:-}" ]; then flock -u "$ae_lock"; fi
-}
-trap cleanup_ae EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM HUP
-aegnux_audio_up
-aegnux_env
+audio_plan=$(aegnux_audio_plan)
+AEGNUX_LAUNCH_AUDIO="$audio_plan" "$HERE/ae_prefs.sh" || exit 1
+aegnux_audio_up "$audio_plan"
+aegnux_env "$ae_version"
 if aegnux_shared; then
     export PRNUX_UI_TEXT="${PRNUX_UI_TEXT:-1}" PRNUX_SURFACE_FLUSH_MS="${PRNUX_SURFACE_FLUSH_MS:-1}"
 fi
@@ -113,9 +142,7 @@ cd "$AE_DIR" || exit 1
 
 command_line=()
 if [ "$SECS" -gt 0 ]; then command_line+=(timeout -s TERM "$SECS"); fi
-if [ "${AEGNUX_NATIVE_LAUNCH:-1}" = 1 ] && [ -x "$AEGNUX_HOME/lib/nuxfx-launch" ]; then
-    command_line+=("$AEGNUX_HOME/lib/nuxfx-launch")
-fi
+if [ -n "$native" ]; then command_line+=("$native"); fi
 frames="${AEGNUX_PR_HOME:-$HOME/.local/share/premierenux}/lib/premierenux_frames.so"
 if aegnux_shared && [ "${AEGNUX_DISABLE_CUDA:-0}" != 1 ] && [ -f "$WINEPREFIX/drive_c/windows/system32/nvcuda.dll" ] &&
         [ -f "$frames" ] && [[ "$frames" != *[[:space:]:]* ]]; then
@@ -138,19 +165,14 @@ fi
     exec "${command_line[@]}" AfterFX.exe "$@"
 ) > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
 editor=$!
-latency="${AEGNUX_PR_HOME:-$HOME/.local/share/premierenux}/lib/premierenux-latency"
-watcher=
-if aegnux_shared && [ "${AEGNUX_THREAD_HINTS:-0}" = 1 ] && [ -x "$latency" ] &&
+if [ -n "$native" ] && [ "${AEGNUX_THREAD_HINTS:-1}" = 1 ] &&
         [ "$SECS" = 0 ] && [ -z "$VD_SIZE" ]; then
-    "$latency" watch-ae "$editor" off > "$LOGD/threads.log" 2>&1 &
+    "$native" --watch "$$" "$editor" > "$LOGD/threads.log" 2>&1 < /dev/null &
     watcher=$!
 fi
 wait "$editor"
 rc=$?
-if [ -n "$watcher" ]; then
-    kill "$watcher" 2>/dev/null || true
-    wait "$watcher" 2>/dev/null || true
-fi
+editor=
 echo "rc=$rc" > "$LOGD/rc"
 if ! aegnux_shared || [ "$rc" = 124 ]; then "$HERE/stop_ae.sh" > /dev/null 2>&1; fi
 echo "log directory: $LOGD (rc=$rc; 124 means the time limit ended)"

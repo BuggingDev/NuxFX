@@ -7,6 +7,6 @@ out="$AEGNUX_HOME/lib/nuxfx-launch"
 mkdir -p "$(dirname "$out")"
 tmp=$(mktemp "$out.XXXXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
-"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -o "$tmp" "$here/tools/launch.c"
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -o "$tmp" "$here"/tools/{launch,gpu,playback,prefs}.c -ldl
 chmod 755 "$tmp"
 mv -f -- "$tmp" "$out"

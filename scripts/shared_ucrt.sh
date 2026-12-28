@@ -29,6 +29,9 @@ if [ "${1:-}" = --download ]; then
     cache="${XDG_CACHE_HOME:-$HOME/.cache}/winetricks/ucrtbase2019/VC_redist.x64.exe"
     if [ -f "$cache" ]; then
         cp "$cache" "$temp/redist.exe"
+    elif [ "${NUX_NETWORK_MODE:-}" = offline ] || [ -e "$WINEPREFIX/.nuxapps-nuxfx.offline" ]; then
+        echo "NuxFX is offline and Microsoft UCRT is not cached. Use install.sh --shared --windows DIR or enable editor internet for setup." >&2
+        exit 1
     else
         curl --proto '=https' --proto-redir '=https' -fsSL --max-time 90 "$url" -o "$temp/redist.exe"
     fi

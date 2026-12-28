@@ -48,6 +48,7 @@ TAB=$(printf '\t')
 aegnux_ae_pref_dirs | while IFS= read -r dir; do
     db="$dir/Debug Database.txt"
     [ -f "$db" ] || continue
+    grep -q "^AE\.DebugShowPreviousCrashWarning${TAB}true" "$db" || continue
     sed -i "s/^\(AE\.DebugShowPreviousCrashWarning$TAB\)true/\1false/" "$db"
 done
 echo "crash state cleared (moved $MOVED file(s))"

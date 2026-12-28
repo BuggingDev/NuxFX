@@ -73,6 +73,8 @@ default to `AEGNUX_FETCH_UCRT=1`. When the prefix still uses Wine's C runtime, N
 a Microsoft redistributable over HTTPS, verifies its SHA-256 and extracts the x64 UCRT with
 `cabextract`. It backs up the Wine DLL in system32 and sets per-process Wine overrides.
 Use `--windows DIR` for a local System32 copy. Set `AEGNUX_FETCH_UCRT=0` to disable the download.
+When editor internet is off, the launcher can use a verified copy from the local Winetricks cache.
+If the package is missing, setup stops without trying to connect. Adobe activation is unchanged.
 
 With both editors closed, run `scripts/install_plugin.sh --list`, install a trusted file or
 folder with `scripts/install_plugin.sh PATH`, or move an item to a backup with
@@ -81,8 +83,17 @@ CEP panels (.zxp), ScriptUI scripts (.jsx and .jsxbin) and .ffx presets. Shared 
 installers use the PremiereNux helper, which can create a full prefix backup. MediaCore
 changes affect both editors. Compatibility and activation depend on the vendor and host.
 
-The optional C launcher sets timer slack and requests up to 64 MiB of startup file read-ahead.
-Set `AEGNUX_NATIVE_LAUNCH=0` to disable it. To try PremiereNux's frame library with NVIDIA,
+Run `scripts/build_launch.sh` after updating the native launcher. It reads startup modules and
+plug-ins in parallel with initialization and gives playback, display and audio threads scheduling
+hints. Use `scripts/doctor.sh` to check whether the CUDA driver can enumerate devices. The GPU
+stored in Wine's registry may still be listed when the driver is inaccessible.
+
+For effects that cannot render in real time, set `AEGNUX_CACHE_BEFORE_PLAYBACK=1` in
+`~/.config/aegnux/aegnux.conf`. Select a short work area and press Space. After Effects fills
+the preview cache before playing, which can delay the first frame. Set it to `0` for immediate
+playback. The [configuration reference](docs/configuration.md) describes the native options.
+
+To try PremiereNux's frame library with NVIDIA,
 enable `AEGNUX_CUDA_CACHE=1` or `AEGNUX_GL_UPLOAD=1` in `~/.config/aegnux/aegnux.conf`.
 Both switches are experimental. Disable them if frames display incorrectly.
 

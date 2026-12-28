@@ -8,6 +8,11 @@ keep the `aegnux` name (`AEGNUX_*`, `~/.local/share/aegnux`), as in
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `AEGNUX_NATIVE_LAUNCH` | `1` | Use the C helper built by `scripts/build_launch.sh` for preference checks, read-ahead, timer slack and scheduling. Existing DXVK and OpenGL environment settings take precedence over the NVIDIA queue defaults. |
+| `AEGNUX_PREFETCH_MB` | `64` | Total read-ahead budget in MiB for startup modules and plug-ins. Accepts 0 to 1024. Zero disables it. The worker uses at most one sixteenth of available memory and skips read-ahead below 1 GiB available. |
+| `AEGNUX_TIMER_SLACK_NS` | `1` | Timer slack for Wine in nanoseconds. Zero keeps the system setting. |
+| `AEGNUX_THREAD_HINTS` | `1` | Apply scheduling hints to the editor and its playback, display and audio threads. Requires Linux pidfds. Timed runs and virtual desktops skip this step. The helper exits with the editor. |
+| `AEGNUX_CACHE_BEFORE_PLAYBACK` | unset | Preserve the existing Spacebar setting. Set to `1` to cache the preview range before playing or `0` to start playing immediately. The setting is saved in the After Effects preferences. |
 | `AEGNUX_HOME` | `~/.local/share/aegnux` | Data folder |
 | `WINE_BIN_DIR` | `$AEGNUX_HOME/runner/bin` | Wine runner. `install.sh` updates the runner there and keeps one you put elsewhere |
 | `AEGNUX_WINE_VERSION` | empty | Read by `install.sh` and `doctor.sh`. Empty: the newest Wine TkG staging build of [Kron4ek/Wine-Builds](https://github.com/Kron4ek/Wine-Builds), looked up on GitHub every time `install.sh` runs (running it again updates the runner; without GitHub it takes the tested version, `AEGNUX_WINE_TESTED` in `scripts/common.sh`). A version such as `11.23` pins that build. The download is checked against the SHA-256 that GitHub publishes for it |

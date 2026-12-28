@@ -177,6 +177,176 @@ exit 3
         self.assertTrue(simultaneous, outputs)
         self.assertFalse((self.prefix / "server-called").exists())
 
+    def test_native_prefetch_budget(self):
+        self.call(ROOT / "scripts/build_launch.sh")
+        # Count the kernel requests independently of filesystem cache state.
+        source = self.root / "advice.c"
+        source.write_text(r"""
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <fcntl.h>
+int posix_fadvise(int fd, off_t offset, off_t length, int advice) {
+    char path[128], file[4096];
+    snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
+    ssize_t size = readlink(path, file, sizeof file - 1);
+    if (size <= 0 || advice != POSIX_FADV_WILLNEED) return 1;
+    file[size] = 0;
+    printf("%ld %ld %s\n", (long)offset, (long)length, file);
+    return 0;
+}
+""")
+        lib = self.root / "advice.so"
+        self.call("cc", "-shared", "-fPIC", source, "-o", lib)
+        tool = self.root / "home/lib/nuxfx-launch"
+        self.env.update(LD_PRELOAD=str(lib), AEGNUX_PREFETCH_MB="4", AEGNUX_MEDIA_CORE=str(self.media))
+        with (self.ae / "AfterFX.exe").open("wb") as f:
+            f.truncate(8 << 20)
+        with (self.media / "Importer.PRM").open("wb") as f:
+            f.truncate(1 << 20)
+        (self.media / "link.aex").symlink_to(self.ae / "AfterFX.exe")
+        (self.media / "ignored.txt").write_bytes(b"skip")
+        def requests():
+            r = subprocess.run([tool, "--prefetch", str(os.getpid())], cwd=self.ae, env=self.env,
+                               check=True, capture_output=True, text=True, timeout=6)
+            return [line.split(" ", 2) for line in r.stdout.splitlines()]
+        mem = Path("/proc/meminfo").read_text().split("MemAvailable:")[1].split()[0]
+        if int(mem) >= 1024 * 1024:
+            positions = {"AfterFX.exe": 0, "Importer.PRM": 0}
+            for offset, length, path in requests():
+                name = Path(path).name
+                self.assertEqual(int(offset), positions[name])
+                self.assertGreater(int(length), 0)
+                self.assertLessEqual(int(length), 256 * 1024)
+                positions[name] += int(length)
+            self.assertEqual(positions, {"AfterFX.exe": 3 << 20, "Importer.PRM": 1 << 20})
+        self.env["AEGNUX_PREFETCH_MB"] = "0"
+        self.assertEqual(requests(), [])
+
+    def test_native_preferences_and_preview(self):
+        self.call(ROOT / "scripts/build_launch.sh")
+        prefs = self.prefix / "drive_c/users" / getpass.getuser() / "AppData/Roaming/Adobe/After Effects/27.0"
+        main = prefs / "Adobe After Effects 27.0 Prefs.txt"
+        db = prefs / "Debug Database.txt"
+        scr = prefs / "SCRPriorState.json"
+        tool = ROOT / "scripts/ae_prefs.sh"
+        self.env.update(AEGNUX_CACHE_BEFORE_PLAYBACK="1", AEGNUX_FORCE_ENGLISH="1")
+        self.call(tool)
+        self.assertIn(b'["Unified Preview Options Spacebar"]\r\n\t"Cache Before Playback" = "1"\r\n', main.read_bytes())
+        self.assertIn(b"DS.DisableDirectXDisplay\ttrue\t", db.read_bytes())
+        self.assertIn(b"DSEnableOpenGL\ttrue\t", db.read_bytes())
+        self.assertIn(b"dvaaudiodevice.ForceNoDevices\ttrue\t", db.read_bytes())
+        for path in (main, db, scr):
+            os.utime(path, (123, 123))
+        self.call(tool)
+        self.call(ROOT / "scripts/clear_crash_state.sh")
+        for path in (main, db, scr):
+            self.assertEqual(path.stat().st_mtime, 123, path)
+        # A key in a different section must not satisfy the fast check.
+        main.write_bytes(main.read_bytes().replace(b'["Unified Preview Options Spacebar"]', b'["Other"]'))
+        self.call(tool)
+        self.assertIn(b'["Unified Preview Options Spacebar"]\r\n\t"Cache Before Playback" = "1"', main.read_bytes())
+        self.env.update(AEGNUX_CACHE_BEFORE_PLAYBACK="0", AEGNUX_AUDIO_DEVICES="1",
+                        AEGNUX_SOUND_KEEPALIVE="0", AEGNUX_GL_DISPLAY="1")
+        self.call(tool)
+        self.assertIn(b'["Unified Preview Options Spacebar"]\r\n\t"Cache Before Playback" = "0"', main.read_bytes())
+        self.assertIn(b'["Other"]\r\n\t"Cache Before Playback" = "1"', main.read_bytes())
+        self.assertIn(b"dvaaudiodevice.ForceNoDevices\tfalse\t", db.read_bytes())
+        self.assertIn(b"AEDisplay.ForceCompleteHardwareBlitPipeFailure\tfalse\t", db.read_bytes())
+        self.assertNotIn(b"GF.ForceDirectXCompute", db.read_bytes())
+        del self.env["AEGNUX_CACHE_BEFORE_PLAYBACK"]
+        self.env.update(AEGNUX_NATIVE_LAUNCH="0")
+        self.call(tool)
+        self.assertIn(b'["Unified Preview Options Spacebar"]\r\n\t"Cache Before Playback" = "0"', main.read_bytes())
+
+    def test_offline_ucrt_never_downloads(self):
+        dll = self.prefix / "drive_c/windows/system32/ucrtbase.dll"
+        dll.parent.mkdir(parents=True)
+        dll.write_bytes(b"Wine builtin DLL")
+        self.env.update(XDG_CACHE_HOME=str(self.root / "cache"),
+                        PATH=str(self.runner) + os.pathsep + self.env["PATH"])
+        curl = self.runner / "curl"
+        curl.write_text('#!/bin/sh\ntouch "$WINEPREFIX/fetched"\nexit 2\n')
+        curl.chmod(0o755)
+        marker = self.prefix / ".nuxapps-nuxfx.offline"
+        marker.touch()
+        for mode in ("online", "offline"):
+            self.env["NUX_NETWORK_MODE"] = mode
+            if mode == "offline":
+                marker.unlink()
+            self.call(ROOT / "scripts/shared_ucrt.sh", "--download", ok=False)
+            self.assertFalse((self.prefix / "fetched").exists())
+            self.assertEqual(list(dll.parent.iterdir()), [dll])
+            self.assertEqual(dll.read_bytes(), b"Wine builtin DLL")
+
+    def test_launch_audio_and_worker_cleanup(self):
+        self.call(ROOT / "scripts/build_launch.sh")
+        self.env.update(AEGNUX_AUDIO_DEVICES="1", AEGNUX_THREAD_HINTS="1",
+                        PATH=str(self.runner) + os.pathsep + self.env["PATH"])
+        pactl = self.runner / "pactl"
+        pactl.write_text('#!/bin/sh\necho probe >> "$WINEPREFIX/probes"\n')
+        pactl.chmod(0o755)
+        wine = self.runner / "wine"
+        wine.write_text("""#!/usr/bin/env python3
+import ctypes, os, threading, time
+from pathlib import Path
+prctl = ctypes.CDLL(None).prctl
+prctl(15, b"AfterFX.exe", 0, 0, 0)
+def playback():
+    prctl(15, b"ML::PlayModuleT", 0, 0, 0)
+    time.sleep(10)
+threading.Thread(target=playback, daemon=True).start()
+Path(os.environ["WINEPREFIX"], "editor").write_text(str(os.getpid()))
+time.sleep(10)
+""")
+        wine.chmod(0o755)
+        with subprocess.Popen([ROOT / "scripts/launch_ae.sh"], env=self.env,
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as proc:
+            try:
+                for _ in range(100):
+                    logs = list(self.root.rglob("threads.log"))
+                    if logs and "ML::PlayModuleT" in logs[0].read_text():
+                        break
+                    if proc.poll() is not None:
+                        self.fail(proc.stdout.read())
+                    time.sleep(0.05)
+                self.assertTrue(logs)
+                self.assertIn("ML::PlayModuleT", logs[0].read_text())
+                self.assertEqual((self.prefix / "probes").read_text(), "probe\n")
+                children = Path(f"/proc/{proc.pid}/task/{proc.pid}/children").read_text().split()
+                self.assertIn((self.prefix / "editor").read_text(), children)
+                self.assertGreaterEqual(len(children), 2)
+            finally:
+                proc.terminate()
+                output = proc.communicate(timeout=4)[0]
+            self.assertEqual(proc.returncode, 143, output)
+            for pid in children:
+                self.assertFalse(Path(f"/proc/{pid}").exists(), pid)
+            with open(str(self.prefix) + ".plugins.lock", "a") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_cuda_inventory(self):
+        self.call(ROOT / "scripts/build_launch.sh")
+        # Exercise the driver API without relying on GPU access in CI.
+        source = self.root / "driver.c"
+        source.write_text("""
+#include <stdio.h>
+#include <stdlib.h>
+int cuInit(unsigned flags) { return flags || getenv("NO_GPU") ? 100 : 0; }
+int cuDeviceGetCount(int *count) { *count = 1; return 0; }
+int cuDeviceGet(int *id, int ordinal) { *id = 5; return ordinal; }
+int cuDeviceGetName(char *out, int size, int id) {
+    snprintf(out, size, "Test Device %d", id);
+    return 0;
+}
+""")
+        self.call("cc", "-shared", "-fPIC", source, "-o", self.root / "libcuda.so.1")
+        self.env.update(LD_LIBRARY_PATH=str(self.root))
+        tool = self.root / "home/lib/nuxfx-launch"
+        self.assertIn("CUDA device 0: Test Device 5", self.call(tool, "--gpu"))
+        self.env["NO_GPU"] = "1"
+        self.assertIn("CUDA unavailable", self.call(tool, "--gpu", ok=False))
+
     def test_launcher_keeps_server_and_registry(self):
         self.call(ROOT / "scripts/build_launch.sh")
         for name, body in (("wineserver", 'touch "$WINEPREFIX/server-called"'),

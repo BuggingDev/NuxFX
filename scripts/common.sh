@@ -9,7 +9,7 @@
 
 AEGNUX_CONFIG="${AEGNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/aegnux/aegnux.conf}"
 # Keys read from the config file. Other lines are ignored; doctor.sh reports them.
-AEGNUX_CONFIG_KEYS="AEGNUX_THREAD_HINTS AEGNUX_FORCE_ENGLISH AEGNUX_SHARED AEGNUX_NATIVE_LAUNCH AEGNUX_TIMER_SLACK_NS AEGNUX_PREFETCH_MB AEGNUX_CUDA_CACHE AEGNUX_GL_UPLOAD AEGNUX_FETCH_UCRT AEGNUX_PR_HOME AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_OPENCL AEGNUX_FORCE_DIRECTX_COMPUTE AEGNUX_VIRTUAL_DESKTOP AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES AEGNUX_WINE_VERSION WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
+AEGNUX_CONFIG_KEYS="AEGNUX_CACHE_BEFORE_PLAYBACK AEGNUX_THREAD_HINTS AEGNUX_FORCE_ENGLISH AEGNUX_SHARED AEGNUX_NATIVE_LAUNCH AEGNUX_TIMER_SLACK_NS AEGNUX_PREFETCH_MB AEGNUX_CUDA_CACHE AEGNUX_GL_UPLOAD AEGNUX_FETCH_UCRT AEGNUX_PR_HOME AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_OPENCL AEGNUX_FORCE_DIRECTX_COMPUTE AEGNUX_VIRTUAL_DESKTOP AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES AEGNUX_WINE_VERSION WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
 if [ -f "$AEGNUX_CONFIG" ]; then
     while IFS= read -r _aegnux_line || [ -n "$_aegnux_line" ]; do
         _aegnux_line=${_aegnux_line%$'\r'}
@@ -266,18 +266,27 @@ aegnux_ae_roaming() {
 # major.minor of the installed AE (the name of its preferences folder, e.g. 24.6),
 # read from AMT/application.xml. Prints nothing if it cannot be found.
 aegnux_product_version() {
-    local xml="$1/AMT/application.xml" version
-    [ -f "$xml" ] || return 0
-    version=$(sed -n 's/.*<Data key="ProductVersion">\([0-9][0-9.]*\).*/\1/p' "$xml" | head -n 1)
+    local xml="$1/AMT/application.xml" line version=''
+    local product='<Data key="ProductVersion">([0-9][0-9.]*)'
+    local specifier='<Data key="Specifier">aftereffects-([0-9][0-9.]*)<'
+    [ -f "$xml" ] && [ -r "$xml" ] || return 0
     # The AEFT payload has a BridgeTalk specifier before Adobe setup writes ProductVersion.
-    if [ -z "$version" ]; then
-        version=$(sed -n 's/.*<Data key="Specifier">aftereffects-\([0-9][0-9.]*\)<.*/\1/p' "$xml" | head -n 1)
+    while IFS= read -r line || [ -n "$line" ]; do
+        if [[ $line =~ $product ]]; then
+            version=${BASH_REMATCH[1]}
+            break
+        elif [[ -z $version && $line =~ $specifier ]]; then
+            version=${BASH_REMATCH[1]}
+        fi
+    done < "$xml"
+    if [[ ${2:-} == short && $version =~ ^([0-9]+[.][0-9]+) ]]; then
+        version=${BASH_REMATCH[1]}
     fi
     printf '%s\n' "$version"
 }
 
 aegnux_ae_version() {
-    aegnux_product_version "$AE_DIR" | cut -d. -f1,2
+    aegnux_product_version "$AE_DIR" short
 }
 
 # Prints each AE preferences folder in the prefix, one per AE version (24.6, ...).
@@ -416,7 +425,8 @@ aegnux_env() {
             export LC_ALL=en_US.UTF-8 LANG=en_US.UTF-8
         fi
     fi
-    local overrides="mscoree,mshtml="
+    local overrides="mscoree,mshtml=" ae_version
+    ae_version=${1:-$(aegnux_ae_version)}
     if aegnux_shared; then
         overrides="$overrides;winemenubuilder.exe=d;d2d1,d3dcompiler_47=n,b"
         if [ "$(aegnux_wine_driver)" = x11 ]; then
@@ -424,7 +434,7 @@ aegnux_env() {
         else
             overrides="$overrides;winex11.drv=d"
         fi
-        if [[ "$(aegnux_ae_version)" == 27.* ]]; then overrides="$overrides;ucrtbase=n,b"; fi
+        if [[ "$ae_version" == 27.* ]]; then overrides="$overrides;ucrtbase=n,b"; fi
     fi
     # AEGNUX_DISABLE_CUDA=1: AE gets no CUDA (nvcuda and nvcuvid are disabled), and dzn does
     # not query CUDA (DZN_DEBUG=nocudauuid, patch 18). AE then renders in software and
@@ -460,7 +470,7 @@ aegnux_env() {
     # Putting that folder on the Windows PATH lets the libraries be found.
     # (After Effects 24 does not need it and is left as it was tested.)
     local mocha_bin="$AE_DIR/Plug-ins/Effects/mochaAE/Resources/mochaui/bin"
-    case "$(aegnux_ae_version)" in 2[6-9].*|[3-9][0-9].*) ;; *) mocha_bin="" ;; esac
+    case "$ae_version" in 2[6-9].*|[3-9][0-9].*) ;; *) mocha_bin="" ;; esac
     if [ -n "$mocha_bin" ] && [ -d "$mocha_bin" ]; then
         case ";${WINEPATH:-};" in
             *";Z:${mocha_bin//\//\\};"*) ;;
@@ -582,8 +592,11 @@ aegnux_audio_env() {
 aegnux_sound_sink_is_rdp() {
     aegnux_audio_env
     if command -v pactl > /dev/null 2>&1; then
-        timeout 5 pactl list short sinks 2> /dev/null | grep -q 'module-rdp-sink'
-        return $?
+        local sinks
+        if sinks=$(timeout -k 0.2 1 pactl list short sinks 2>/dev/null); then
+            [[ "$sinks" == *module-rdp-sink* ]]
+            return $?
+        fi
     fi
     [ "${PULSE_SERVER:-}" = "unix:/mnt/wslg/PulseServer" ]
 }
@@ -614,7 +627,7 @@ aegnux_can_play_silence() {
 aegnux_audio_up() {
     local was
     AEGNUX_AUDIO_STARTED=""
-    case "$(aegnux_audio_plan)" in
+    case "${1:-$(aegnux_audio_plan)}" in
         null)
             was=1
             "$AEGNUX_SCRIPTS_DIR/null_audio.sh" --check > /dev/null 2>&1 || was=0

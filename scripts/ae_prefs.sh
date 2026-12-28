@@ -70,9 +70,9 @@ if [ "${AEGNUX_DEFAULT_FONT:-1}" != 0 ] && [ -f "$FONT_SRC" ] && [ -d "$WINEPREF
 fi
 
 # set_db_pref FILE KEY VALUE DEFAULT: sets the value column and keeps the line ending.
-set_db_pref() {
+write_db_pref() {
     local file=$1 key=$2 value=$3 default=$4 pat
-    pat=$(printf '%s' "$key" | sed 's/\./\\./g')
+    pat=${key//./\\.}
     if [ -f "$file" ] && grep -q "^$pat$TAB" "$file"; then
         sed -i "s/^\($pat$TAB\)[^$TAB]*/\1$value/" "$file"
     else
@@ -84,9 +84,40 @@ set_db_pref() {
     fi
 }
 
+# Collect the desired values once. A native match skips the entire group
+# without modifying the timestamps of Adobe's preference files.
+native="$AEGNUX_HOME/lib/nuxfx-launch"
+current() {
+    [ "${AEGNUX_NATIVE_LAUNCH:-1}" = 1 ] && [ -x "$native" ] &&
+        "$native" --prefs-current "$@" 2>/dev/null
+}
+set_db_pref() {
+    db_rules+=("${5:-db}" "$2" "$3")
+    defaults+=("$4")
+}
+apply_db() {
+    local file=$1 i pat
+    current "$file" "${db_rules[@]}" && return
+    for ((i=0; i<${#db_rules[@]}; i+=3)); do
+        pat=${db_rules[i+1]//./\\.}
+        if [ "${db_rules[i]}" = optional ] &&
+           ! grep -q "^$pat$TAB" "$file" 2>/dev/null; then continue; fi
+        write_db_pref "$file" "${db_rules[i+1]}" "${db_rules[i+2]}" "${defaults[i/3]}"
+    done
+}
+
 # set_pref FILE SECTION KEY VALUE: sets KEY = VALUE inside ["SECTION"] of an AE preferences file
 # (aegnux_set_pref in common.sh).
-set_pref() { aegnux_set_pref "$@"; }
+set_pref() { pref_rules+=("[\"$2\"]" "$3" "$4"); }
+apply_prefs() {
+    local file=$1 i section
+    [ "${#pref_rules[@]}" = 0 ] && return
+    current "$file" "${pref_rules[@]}" && return
+    for ((i=0; i<${#pref_rules[@]}; i+=3)); do
+        section=${pref_rules[i]}
+        aegnux_set_pref "$file" "${section:2:-2}" "${pref_rules[i+1]}" "${pref_rules[i+2]}"
+    done
+}
 
 if [ "${AEGNUX_FORCE_ENGLISH:-0}" = 1 ]; then
     marker=$(aegnux_english_marker)
@@ -104,10 +135,12 @@ if [ -n "$VERSION" ] && ! printf '%s\n' "$DIRS" | grep -qxF "$ROAMING/$VERSION";
     DIRS=$(printf '%s\n%s\n' "$DIRS" "$ROAMING/$VERSION")
 fi
 
-if [ "$(aegnux_audio_plan)" = nodevice ]; then NO_DEVICES=true; else NO_DEVICES=false; fi
+if [ "${AEGNUX_LAUNCH_AUDIO:-$(aegnux_audio_plan)}" = nodevice ]; then NO_DEVICES=true; else NO_DEVICES=false; fi
 
 printf '%s\n' "$DIRS" | while IFS= read -r dir; do
     [ -n "$dir" ] || continue
+    db_rules=()
+    defaults=()
     # A prefix keeps the preferences folder of every version that ran in it (26.5, 27.0, ...); each gets the settings of
     # its own version, which is the folder's name.
     DIR_MAJOR=${dir##*/}
@@ -118,9 +151,9 @@ printf '%s\n' "$DIRS" | while IFS= read -r dir; do
     fi
     if [ "${AEGNUX_DIRECTX_DISPLAY:-0}" != 1 ]; then
         set_db_pref "$dir/Debug Database.txt" DS.DisableDirectXDisplay true false
-    elif grep -q "^DS\.DisableDirectXDisplay$TAB" "$dir/Debug Database.txt" 2> /dev/null; then
+    else
         # an earlier start wrote the flag: switch it off again, otherwise the DirectX display stays disabled
-        set_db_pref "$dir/Debug Database.txt" DS.DisableDirectXDisplay false false
+        set_db_pref "$dir/Debug Database.txt" DS.DisableDirectXDisplay false false optional
     fi
     # GF.ForceDirectXCompute (AMD route only; AEGNUX_FORCE_DIRECTX_COMPUTE=0 opts out)
     #   On an AMD host After Effects 2024 offers its DirectX (D3D12 compute) GPU mode only
@@ -132,8 +165,8 @@ printf '%s\n' "$DIRS" | while IFS= read -r dir; do
     #   route is off.
     if aegnux_amd_opencl_enabled && [ "${AEGNUX_FORCE_DIRECTX_COMPUTE:-1}" != 0 ]; then
         set_db_pref "$dir/Debug Database.txt" GF.ForceDirectXCompute 1 -1
-    elif grep -q "^GF\.ForceDirectXCompute$TAB" "$dir/Debug Database.txt" 2> /dev/null; then
-        set_db_pref "$dir/Debug Database.txt" GF.ForceDirectXCompute -1 -1
+    else
+        set_db_pref "$dir/Debug Database.txt" GF.ForceDirectXCompute -1 -1 optional
     fi
     if [ "$DIR_MAJOR" -ge 26 ]; then
         # DSEnableOpenGL = false (After Effects 26)
@@ -151,13 +184,13 @@ printf '%s\n' "$DIRS" | while IFS= read -r dir; do
             set_db_pref "$dir/Debug Database.txt" DSEnableOpenGL true true
             if [ "${AEGNUX_GL_DISPLAY:-0}" != 1 ]; then
                 set_db_pref "$dir/Debug Database.txt" AEDisplay.ForceCompleteHardwareBlitPipeFailure true false
-            elif grep -q "^AEDisplay\.ForceCompleteHardwareBlitPipeFailure$TAB" "$dir/Debug Database.txt" 2> /dev/null; then
-                set_db_pref "$dir/Debug Database.txt" AEDisplay.ForceCompleteHardwareBlitPipeFailure false false
+            else
+                set_db_pref "$dir/Debug Database.txt" AEDisplay.ForceCompleteHardwareBlitPipeFailure false false optional
             fi
         elif [ "${AEGNUX_GL_DISPLAY:-0}" != 1 ]; then
             set_db_pref "$dir/Debug Database.txt" DSEnableOpenGL false true
-        elif grep -q "^DSEnableOpenGL$TAB" "$dir/Debug Database.txt" 2> /dev/null; then
-            set_db_pref "$dir/Debug Database.txt" DSEnableOpenGL true true
+        else
+            set_db_pref "$dir/Debug Database.txt" DSEnableOpenGL true true optional
         fi
         # show_issues_at_startup = false (SCRPriorState.json, After Effects 26)
         #   The "System Compatibility Report" opens at every start and waits for a click (it names the Windows version,
@@ -166,7 +199,9 @@ printf '%s\n' "$DIRS" | while IFS= read -r dir; do
         if [ "${AEGNUX_SCR_AT_STARTUP:-0}" != 1 ]; then
             scr="$dir/SCRPriorState.json"
             if [ -f "$scr" ]; then
-                if grep -q '"show_issues_at_startup"' "$scr"; then
+                if grep -q '"show_issues_at_startup"[[:space:]]*:[[:space:]]*false' "$scr"; then
+                    :
+                elif grep -q '"show_issues_at_startup"' "$scr"; then
                     sed -i 's/"show_issues_at_startup": *true/"show_issues_at_startup":false/' "$scr"
                 else
                     sed -i 's/^{/{"show_issues_at_startup":false,/' "$scr"
@@ -176,9 +211,10 @@ printf '%s\n' "$DIRS" | while IFS= read -r dir; do
             fi
         fi
     fi
-    if [ "$NO_DEVICES" = true ] || grep -q "^dvaaudiodevice\.ForceNoDevices$TAB" "$dir/Debug Database.txt" 2> /dev/null; then
-        set_db_pref "$dir/Debug Database.txt" dvaaudiodevice.ForceNoDevices "$NO_DEVICES" false
-    fi
+    audio_rule=optional
+    if [ "$NO_DEVICES" = true ]; then audio_rule=db; fi
+    set_db_pref "$dir/Debug Database.txt" dvaaudiodevice.ForceNoDevices "$NO_DEVICES" false "$audio_rule"
+    apply_db "$dir/Debug Database.txt"
     # AE writes its preferences file when it quits normally. On a first start there is none,
     # the Home screen opens as an empty panel over the whole workspace, and AE looks hung.
     # A minimal file with the setting is read like any other.
@@ -188,6 +224,7 @@ printf '%s\n' "$DIRS" | while IFS= read -r dir; do
     fi
     for prefs in "$dir"/Adobe\ After\ Effects\ *\ Prefs.txt; do
         [ -f "$prefs" ] || continue
+        pref_rules=()
         if [ "${AEGNUX_HIDE_HOME_SCREEN:-1}" = 1 ]; then
             set_pref "$prefs" "General Section" "Show Welcome Screen" 00
         fi
@@ -199,6 +236,10 @@ printf '%s\n' "$DIRS" | while IFS= read -r dir; do
             set_pref "$prefs" "Coachmarks Settings" "Enabled" 00
             set_pref "$prefs" "Coachmarks Seen By User" "Simple.Coachmarks.Enabled" 00
         fi
+        case "${AEGNUX_CACHE_BEFORE_PLAYBACK:-}" in
+            0|1) set_pref "$prefs" "Unified Preview Options Spacebar" "Cache Before Playback" "\"$AEGNUX_CACHE_BEFORE_PLAYBACK\"" ;;
+        esac
+        apply_prefs "$prefs"
     done
     echo "AE preferences applied for ${dir##*/}"
 done
