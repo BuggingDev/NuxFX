@@ -88,6 +88,51 @@ plug-ins in parallel with initialization and gives playback, display and audio t
 hints. Use `scripts/doctor.sh` to check whether the CUDA driver can enumerate devices. The GPU
 stored in Wine's registry may still be listed when the driver is inaccessible.
 
+Wine's Direct2D compiles the same six shaders for every drawing surface. After Effects 27 asked for
+about 1200 compilations in one start, all on its main thread. `scripts/build_shader_cache.sh` builds a
+small C library that keeps the results. On the test machine the interface was ready after 9 to 12
+seconds, compared with 23 to 24 before, and new panels no longer wait about 70 ms for their shaders.
+`install.sh` builds the library when clang with lld or MinGW-w64 is installed. Run the script again
+after updating After Effects, or with `--remove` to go back to Adobe's compiler.
+
+Adobe's modules store their sections at positions that Linux cannot map. Wine therefore read them into
+memory at every start, about 2.4 GB on After Effects' main thread. `scripts/build_launch.sh` builds a C
+library and a program that keep a copy which can be mapped, in `~/.local/share/aegnux/cache/images`. The
+copy is made when After Effects closes, from the modules that this session loaded, so the second start is
+the first to use it. Adobe's files are not changed, and a changed module gets a new copy. Delete the folder
+at any time while After Effects is closed, or set `AEGNUX_IMAGE_CACHE_MB=0`.
+`~/.local/share/aegnux/lib/nuxfx-images --verify ~/.local/share/aegnux/cache/images` compares all copies
+with the modules.
+
+After Effects redraws panels in part, with Direct2D layers that Wine does not have: buttons, search fields
+and values disappeared from panels during playback, and round buttons were drawn wrong. Wine also spent 10 to
+16 ms on the inside of each motion path that After Effects only draws as a line, several times for each step of the
+time ruler.
+`scripts/build_d2d1.sh` builds a small C library (`scripts/tools/d2d1_layers.c`) that adds what is missing.
+It also leaves out that work until the inside is needed, which shows the picture about four times sooner while
+you drag over cached frames. It goes into After Effects' folder as `d2d1.dll`, next to Wine's own as `nuxfx_d2d1.dll`. `install.sh` runs
+it when clang with lld or MinGW-w64 is installed. Run it again after updating the Wine runner, or with
+`--remove` to go back to Wine's Direct2D.
+
+`scripts/build_launch.sh` also builds some smaller improvements, which work without any setup:
+
+- Disabled menu entries are drawn once, in grey, without the white shadow of Wine that doubles the letters in a
+  dark menu.
+- After Effects draws each panel through its own swapchain, about 30 in one start. NVIDIA's driver needs
+  20 to 50 ms for each. A Vulkan layer in C prepares spare ones on another thread while After Effects
+  loads, which took this from about 800 ms to 40 ms on After Effects' main thread.
+- Adobe's crash reporter, which does not work under Wine, no longer holds up every start for a second.
+- During its first 30 seconds After Effects goes before other applications for processor time and disk access.
+
+The first start after a boot has to read After Effects from the disk. Half a minute after such a start, a
+list of the pages that were needed is written to `~/.local/share/aegnux/cache/startup.pages`, and the next
+one reads them ahead. The list covers After Effects, its plug-ins, Wine and the module cache, not your
+projects. A new list is made after updates.
+
+With all of this, the interface of After Effects 27 was ready about 7 seconds after the launch on the test
+machine, and about 8 seconds with its files out of memory. The [configuration
+reference](docs/configuration.md) has a switch for each part.
+
 For effects that cannot render in real time, set `AEGNUX_CACHE_BEFORE_PLAYBACK=1` in
 `~/.config/aegnux/aegnux.conf`. Select a short work area and press Space. After Effects fills
 the preview cache before playing, which can delay the first frame. Set it to `0` for immediate

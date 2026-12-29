@@ -9,7 +9,14 @@ keep the `aegnux` name (`AEGNUX_*`, `~/.local/share/aegnux`), as in
 | Variable | Default | Meaning |
 |---|---|---|
 | `AEGNUX_NATIVE_LAUNCH` | `1` | Use the C helper built by `scripts/build_launch.sh` for preference checks, read-ahead, timer slack and scheduling. Existing DXVK and OpenGL environment settings take precedence over the NVIDIA queue defaults. |
-| `AEGNUX_PREFETCH_MB` | `64` | Total read-ahead budget in MiB for startup modules and plug-ins. Accepts 0 to 1024. Zero disables it. The worker uses at most one sixteenth of available memory and skips read-ahead below 1 GiB available. |
+| `AEGNUX_SHADER_CACHE` | `1` | Keep compiled interface shaders in `$AEGNUX_HOME/cache/shaders.bin`. Needs the library that `scripts/build_shader_cache.sh` puts next to `AfterFX.exe`. `0` compiles them each time. |
+| `AEGNUX_IMAGE_CACHE_MB` | `6144` | Size limit of the module cache in `$AEGNUX_HOME/cache/images`, in MiB. After Effects 27 with the plug-ins of the test machine uses about 1700. `0` turns it off. |
+| `AEGNUX_VK_STARTUP` | `1` | On NVIDIA with Wine's X11 driver, load the Vulkan layer from `scripts/tools/vk_startup.c`, which makes panels open faster. `0` turns it off. |
+| `AEGNUX_PRESENT_WAIT` | `1` | With Wine's X11 driver, load the Vulkan layer from `scripts/tools/vk_present.c`, which makes sure that the last frame of a panel or dialog reaches the screen. `0` turns it off. |
+| `AEGNUX_MENU_TEXT` | `1` | Draw disabled menu entries once, in grey, without the white shadow that Wine puts behind them (`scripts/tools/menu_text.c`). `0` turns it off. |
+| `AEGNUX_START_BOOST` | `1` | Give After Effects a systemd scope of its own and put it before other applications for processor time and disk access during the first 30 seconds. The desktop itself is not affected. `0` starts it with the usual share. |
+| `AEGNUX_CRASH_REPORTER` | `0` | `1` keeps Adobe's crash reporter, which waits about a second at every start. NuxFX turns it off with Adobe's own switch, `DVA_DISABLE_CRASH_REPORTER`. |
+| `AEGNUX_PREFETCH_MB` | `64` | Total read-ahead budget in MiB for startup modules and plug-ins. Accepts 0 to 1024. Zero disables it. The worker uses at most one sixteenth of available memory and skips read-ahead below 1 GiB available. Once `$AEGNUX_HOME/cache/startup.pages` exists, the pages in that list are read instead, up to a quarter of the available memory and 3 GiB. |
 | `AEGNUX_TIMER_SLACK_NS` | `1` | Timer slack for Wine in nanoseconds. Zero keeps the system setting. |
 | `AEGNUX_THREAD_HINTS` | `1` | Apply scheduling hints to the editor and its playback, display and audio threads. Requires Linux pidfds. Timed runs and virtual desktops skip this step. The helper exits with the editor. |
 | `AEGNUX_CACHE_BEFORE_PLAYBACK` | unset | Preserve the existing Spacebar setting. Set to `1` to cache the preview range before playing or `0` to start playing immediately. The setting is saved in the After Effects preferences. |

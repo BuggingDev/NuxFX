@@ -1,0 +1,15 @@
+; Adobe's modules import by number. These are the numbers of Microsoft's library.
+LIBRARY d2d1.dll
+EXPORTS
+D2D1CreateFactory @1
+D2D1MakeRotateMatrix = nuxfx_d2d1.D2D1MakeRotateMatrix @2
+D2D1MakeSkewMatrix = nuxfx_d2d1.D2D1MakeSkewMatrix @3
+D2D1IsMatrixInvertible = nuxfx_d2d1.D2D1IsMatrixInvertible @4
+D2D1InvertMatrix = nuxfx_d2d1.D2D1InvertMatrix @5
+D2D1ConvertColorSpace = nuxfx_d2d1.D2D1ConvertColorSpace @6
+D2D1CreateDevice @7
+D2D1CreateDeviceContext @8
+D2D1SinCos = nuxfx_d2d1.D2D1SinCos @9
+D2D1Tan = nuxfx_d2d1.D2D1Tan @10
+D2D1Vec3Length = nuxfx_d2d1.D2D1Vec3Length @11
+D2D1ComputeMaximumScaleFactor = nuxfx_d2d1.D2D1ComputeMaximumScaleFactor @12

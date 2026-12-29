@@ -4,6 +4,12 @@ Every test is a script in `tests/` (`run_*.sh`) with the C and GLSL sources it b
 `PASS` or `FAIL` and exit with 0 or 1. Run them from the repository root:
 
 ```sh
+tests/run_shader_cache_test.sh     # the interface shader cache gives the compiler's own results, also with a damaged file (After Effects is not started)
+tests/run_d2d1_layers_test.sh      # layers, outlines, groups and late fillings of Direct2D, read back as pixels (--plain: Wine's own, which fails; After Effects is not started)
+tests/run_menu_text_test.sh        # disabled menu entries lose their white shadow, and other code stays as it is (neither Wine nor After Effects is started)
+tests/run_image_cache_test.sh      # the module cache maps the bytes of the module, also after changes and damage (neither Wine nor After Effects is started)
+tests/run_vk_startup_test.sh       # the Vulkan layer for faster panels, against a driver that the test plays (no graphics card needed)
+tests/run_startup_pages_test.sh    # the page list for the first start after a boot; its folder must be on a disk
 tests/run_gl_window_test.sh        # an OpenGL child window reaches the screen (no After Effects needed)
 tests/run_ae_viewer_test.sh        # the Composition panel shows a rendered comp
 tests/run_ae_wayland_test.sh       # the same, on a Wayland compositor (sway, headless) with XWayland

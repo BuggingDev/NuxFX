@@ -15,6 +15,8 @@
 #include <sys/stat.h>
 #include <signal.h>
 #include <unistd.h>
+#include "images.h"
+#include "startup_pages.h"
 
 void configure_gpu(void);
 int probe_gpu(void);
@@ -38,6 +40,15 @@ static off_t prefetch_file(const char *path, off_t budget)
     if (fd < 0) return 0;
     off_t used = 0;
     struct stat st;
+    // Wine maps the module cache in place of the file when it has a copy.
+    const char *images = getenv("AEGNUX_IMAGE_DIR");
+    if (images && *images && !fstat(fd, &st)) {
+        char copy[PATH_MAX], name[IMAGE_NAME];
+        image_name(name, &st);
+        int n = snprintf(copy, sizeof(copy), "%s/%s", images, name);
+        int cached = n > 0 && n < (int)sizeof(copy) ? open(copy, O_RDONLY | O_CLOEXEC | O_NOFOLLOW) : -1;
+        if (cached >= 0) { close(fd); fd = cached; }
+    }
     if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_size > 0) {
         off_t bytes = st.st_size < budget ? st.st_size : budget;
         // Linux can silently cap each WILLNEED at the device read-ahead
@@ -115,22 +126,31 @@ static void prefetch_plugins(off_t budget)
     if (budget > 0) prefetch_tree("Plug-ins", &budget, 4, &seen);
 }
 
+// 0 when unknown.
+static off_t available_memory(void)
+{
+    FILE *f = fopen("/proc/meminfo", "re");
+    char line[128];
+    unsigned long kib = 0;
+    while (f && fgets(line, sizeof line, f)) if (sscanf(line, "MemAvailable: %lu kB", &kib) == 1) break;
+    if (f) fclose(f);
+    return (off_t)kib * 1024;
+}
+
 // Leave the RAM preview cache and other applications room on a busy system.
 static off_t read_budget(void)
 {
-    off_t budget = (off_t)setting("AEGNUX_PREFETCH_MB", 64, 1024) << 20;
-    FILE *f = fopen("/proc/meminfo", "re");
-    if (!f) return budget;
-    char line[128];
-    unsigned long available;
-    while (fgets(line, sizeof line, f)) {
-        if (sscanf(line, "MemAvailable: %lu kB", &available) != 1) continue;
-        off_t cap = available < 1024 * 1024 ? 0 : (off_t)available * 1024 / 16;
-        if (budget > cap) budget = cap;
-        break;
-    }
-    fclose(f);
-    return budget;
+    off_t budget = (off_t)setting("AEGNUX_PREFETCH_MB", 64, 1024) << 20, available = available_memory();
+    if (!available) return budget;
+    off_t cap = available < (1L << 30) ? 0 : available / 16;
+    return budget > cap ? cap : budget;
+}
+
+// These pages are read by the start in any case, so they may take more of the free memory.
+static off_t list_budget(void)
+{
+    off_t cap = available_memory() / 4;
+    return cap > (3L << 30) ? 3L << 30 : cap;
 }
 
 static int follow_parent(const char *arg)
@@ -154,8 +174,20 @@ int main(int argc, char **argv)
         watch_playback((pid_t)pid);
         return 0;
     }
+    // --settle PARENT SCOPE|- [LIST FOLDERS...]: when the start is over, note the pages it needed and end the priority
+    // that it has over other applications.
+    if (!strcmp(argv[1], "--settle")) {
+        if (argc < 4 || !follow_parent(argv[2])) return 2;
+        sleep(30);
+        setpriority(PRIO_PROCESS, 0, 10);
+        if (argc > 5) pages_record(argv[4], argv + 5);
+        if (!strcmp(argv[3], "-")) return 0;
+        execlp("systemctl", "systemctl", "--user", "--quiet", "set-property", "--runtime", argv[3],
+               "CPUWeight=100", "IOWeight=100", (char *)NULL);
+        return 127;
+    }
     if (!strcmp(argv[1], "--prefetch")) {
-        if (argc != 3 || !follow_parent(argv[2])) return 2;
+        if (argc < 3 || !follow_parent(argv[2])) return 2;
         // Former strategy:
         // Double fork: the worker is reaped by init and never becomes a
         // zombie of the Wine process after this process execs.
@@ -163,6 +195,8 @@ int main(int argc, char **argv)
         prctl(PR_SET_NAME, "nuxfx-prefetch", 0, 0, 0);
         setpriority(PRIO_PROCESS, 0, 10);
         alarm(5);
+        // The list of an earlier start says exactly what to read (--prefetch PARENT LIST FOLDERS...).
+        if (argc > 4 && setting("AEGNUX_PREFETCH_MB", 64, 1024) && pages_read(argv[3], list_budget(), argv + 4) >= 0) return 0;
         off_t budget = read_budget();
         off_t core = budget * 3 / 4;
         budget -= warm_start(core < (128L << 20) ? core : (128L << 20));

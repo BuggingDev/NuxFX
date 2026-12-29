@@ -1,0 +1,899 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Copyright (C) 2026 NuxFX contributors
+// A d2d1.dll for After Effects' own folder that adds what Wine's Direct2D leaves out.
+//
+// After Effects redraws a panel in part: it pushes a layer whose mask is the area to redraw, paints the background
+// and then only the controls that touch this area. Wine's PushLayer() and PopLayer() do nothing, so the background
+// went over the whole panel and the other controls were gone until the next complete redraw. During playback that is
+// every few frames. This library loads Wine's Direct2D (nuxfx_d2d1.dll, the copy that patch_wine_d2d1.sh fixes) and
+// replaces these methods in its tables:
+//
+//   PushLayer, PopLayer   a rectangle becomes a clip; any other mask, an opacity or an opacity brush is drawn into a
+//                         bitmap that PopLayer() paints through the mask
+//   Flush                 Wine shows the unfinished frame of a window target here; Direct2D does not
+//   AddArc                Wine up to 11.17 puts the centre of an arc in the wrong place when its ellipse is turned.
+//                         After Effects turns the ones of its round corners by 90 degrees, so buttons looked like bones
+//   AddLine and the others  a line of no length between two arcs is left out: Wine gives its corners no limit, which
+//                         drew lines through the whole window at the ends of pill buttons
+//   (its outlines)        a line that goes straight on or back got a spike of 25 units, seen at the end of motion paths
+//   Close                 Wine divides the inside of a path into triangles here, which takes 12 ms for the 1000 points
+//                         of a motion path. After Effects puts this path into groups, several for each step of the
+//                         time ruler, and only draws their line. The work now waits until something needs the inside
+//   CreateGeometryGroup, CreateTransformedGeometry
+//                         Wine up to 11.17 and later builds without the fix put the corners of a rounded rectangle
+//                         outside of it (left - radius); it is passed on as a path
+//
+// Built without a C runtime or Windows headers (scripts/build_d2d1.sh).
+#include <stddef.h>
+#include <stdint.h>
+#include <stdatomic.h>
+
+#define API __declspec(dllimport)
+#define EXPORT __declspec(dllexport)
+typedef void *HANDLE;
+typedef int32_t HRESULT;
+typedef uint16_t WCHAR;
+typedef struct { void *ptr; } SRWLOCK;
+typedef struct { uint32_t a; uint16_t b, c; uint8_t d[8]; } GUID;
+
+API HANDLE LoadLibraryW(const WCHAR *);
+API void *GetProcAddress(HANDLE, const char *);
+API HANDLE GetProcessHeap(void);
+API void *HeapAlloc(HANDLE, uint32_t, size_t);
+API int HeapFree(HANDLE, uint32_t, void *);
+API int VirtualProtect(void *, size_t, uint32_t, uint32_t *);
+API void AcquireSRWLockExclusive(SRWLOCK *);
+API void ReleaseSRWLockExclusive(SRWLOCK *);
+API int DisableThreadLibraryCalls(HANDLE);
+API uint32_t GetCurrentThreadId(void);
+
+__attribute__((used)) const char nuxfx_mark[] = "NuxFX Direct2D layers";
+
+// The compiler may turn loops and assignments into calls to these.
+void *memcpy(void *to, const void *from, size_t n)
+{
+    void *start = to;
+    __asm__ volatile("rep movsb" : "+D"(to), "+S"(from), "+c"(n) : : "memory");
+    return start;
+}
+void *memset(void *to, int value, size_t n)
+{
+    void *start = to;
+    __asm__ volatile("rep stosb" : "+D"(to), "+c"(n) : "a"(value) : "memory");
+    return start;
+}
+
+typedef struct { float x, y; } point;
+typedef struct { float left, top, right, bottom; } rect;
+typedef struct { rect r; float rx, ry; } rounded;
+typedef struct { float a, b, c, d, x, y; } matrix;      // [a b] [c d] [x y], row vectors
+typedef struct { uint32_t width, height; } size;
+typedef struct { uint32_t format, alpha; } pixel_format;
+typedef struct { pixel_format format; float dpi_x, dpi_y; uint32_t options; void *colors; } bitmap_properties;
+typedef struct { uint32_t extend_x, extend_y, interpolation; } bitmap_brush_properties;
+typedef struct { float opacity; matrix transform; } brush_properties;
+typedef struct { point p1, p2, p3; } bezier;
+typedef struct { point p1, p2; } quadratic;
+typedef struct { point end; float rx, ry, angle; uint32_t direction, large; } arc;
+typedef struct {
+    rect bounds;
+    void *mask;
+    uint32_t antialias;
+    matrix transform;
+    float opacity;
+    void *brush;
+    uint32_t options;                                   // only read when the call has it
+} layer_parameters;
+
+enum { PREMULTIPLIED = 1, BITMAP_TARGET = 1, CLAMP = 0, NEAREST = 0, ALIASED = 1 };
+
+// Slots of the COM tables, in the order of d2d1.h, d2d1_1.h and d2d1_3.h.
+enum {
+    QUERY = 0, ADDREF = 1, RELEASE = 2,
+    FACTORY_GROUP = 8, FACTORY_TRANSFORMED = 9, FACTORY_RECTANGLE = 5, FACTORY_PATH = 10,
+    DEVICE_CONTEXT = 4,
+    CTX_FILL_RECT = 17, CTX_FILL_GEOMETRY = 23, CTX_SET_TRANSFORM = 30, CTX_GET_TRANSFORM = 31, CTX_PUSH = 40, CTX_POP = 41,
+    CTX_FLUSH = 42, CTX_PUSH_CLIP = 45, CTX_POP_CLIP = 46, CTX_CLEAR = 47, CTX_PIXEL_FORMAT = 50, CTX_DPI = 52,
+    CTX_PIXEL_SIZE = 54, CTX_CREATE_BITMAP = 57, CTX_CREATE_BITMAP_BRUSH = 66, CTX_SET_TARGET = 74, CTX_GET_TARGET = 75,
+    CTX_SET_BLEND = 78, CTX_GET_BLEND = 79, CTX_PUSH1 = 86, CTX_REALIZE_FILL = 92,
+    BRUSH_SET_TRANSFORM = 5, BRUSH_GET_TRANSFORM = 7,
+    GEOMETRY_GET = 17, TRANSFORMED_MATRIX = 18, GROUP_MODE = 17, GROUP_COUNT = 18, GROUP_SOURCES = 19, PATH_SLOTS = 22,
+    SINK_BEGIN = 5, SINK_LINES = 6, SINK_BEZIERS = 7, SINK_END = 8, SINK_CLOSE = 9, SINK_LINE = 10, SINK_BEZIER = 11,
+    SINK_QUADRATIC = 12, SINK_QUADRATICS = 13, SINK_ARC = 14,
+};
+#define SLOT(o, n) ((*(void ***)(o))[n])
+
+static const GUID iid_context = {0xe8f7fe7a, 0x191c, 0x466d, {0xad, 0x95, 0x97, 0x56, 0x78, 0xbd, 0xa9, 0x98}};
+static const GUID iid_context1 = {0xd37f57e4, 0x6908, 0x459f, {0xa1, 0x99, 0xe7, 0x2f, 0x24, 0xf7, 0x99, 0x87}};
+static const GUID iid_factory = {0x06152247, 0x6f50, 0x465a, {0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07}};
+static const GUID iid_commands = {0xb4f34a19, 0x2383, 0x4d76, {0x94, 0xf6, 0xec, 0x34, 0x36, 0x57, 0xc3, 0xdc}};
+static const GUID iid_rectangle = {0x2cd906a2, 0x12e2, 0x11dc, {0x9f, 0xed, 0x00, 0x11, 0x43, 0xa0, 0x55, 0xf9}};
+static const GUID iid_rounded = {0x2cd906a3, 0x12e2, 0x11dc, {0x9f, 0xed, 0x00, 0x11, 0x43, 0xa0, 0x55, 0xf9}};
+static const GUID iid_transformed = {0x2cd906bb, 0x12e2, 0x11dc, {0x9f, 0xed, 0x00, 0x11, 0x43, 0xa0, 0x55, 0xf9}};
+
+static void *query(void *o, const GUID *iid)
+{
+    void *out = NULL;
+    return o && ((HRESULT (*)(void *, const GUID *, void **))SLOT(o, QUERY))(o, iid, &out) >= 0 ? out : NULL;
+}
+static void release(void *o)
+{
+    if (o) ((uint32_t (*)(void *))SLOT(o, RELEASE))(o);
+}
+
+#ifndef trace
+#define trace(...) ((void)0)
+#endif
+
+// ---- The library behind this one ----
+
+static _Atomic(HANDLE) library;
+
+// Wine extends an outline by 25 units where two segments have exactly the same direction: meant for a line that goes back,
+// but it does so for one that goes straight on as well, and Direct2D does neither. The factor is a constant that only
+// d2d_geometry_outline_add_join() reads; it becomes 0. Nothing changes when the constant or its reader is not the only one.
+static void no_spikes(char *base)
+{
+    const char *header = base + *(const int32_t *)(base + 0x3c);
+    const char *section = header + 24 + *(const uint16_t *)(header + 20);
+    int sections = *(const uint16_t *)(header + 6), values = 0, readers = 0;
+    float *value = NULL;
+    for (int i = 0; i < sections; i++) {
+        const char *s = section + 40 * i;
+        uint32_t size = *(const uint32_t *)(s + 8), flags = *(const uint32_t *)(s + 36);
+        float *f = (float *)(base + *(const uint32_t *)(s + 12));
+        if ((flags & 0xe0000040) != 0x40000040) continue;           // constants: data that can only be read
+        for (uint32_t k = 0; k < size / 4; k++)
+            if (f[k] == 25.0f) { value = &f[k]; values++; }
+    }
+    if (values != 1) return;
+    for (int i = 0; i < sections; i++) {
+        const char *s = section + 40 * i, *code = base + *(const uint32_t *)(s + 12);
+        uint32_t size = *(const uint32_t *)(s + 8);
+        if (!(*(const uint32_t *)(s + 36) & 0x20000000) || size < 8) continue;
+        for (uint32_t k = 4; k + 4 <= size; k++) {
+            if (code + k + 4 + *(const int32_t *)(code + k) != (const char *)value) continue;
+            const uint8_t *load = (const uint8_t *)code + k - 4;    // movss xmm, [rip + ...]
+            readers += load[0] == 0xf3 && load[1] == 0x0f && load[2] == 0x10 && (load[3] & 0xc7) == 5 ? 1 : 2;
+        }
+    }
+    uint32_t old;
+    if (readers != 1 || !VirtualProtect(value, sizeof(*value), 4 /* PAGE_READWRITE */, &old)) return;
+    *value = 0;
+    VirtualProtect(value, sizeof(*value), old, &old);
+}
+
+static void *wine_function(const char *name)
+{
+    HANDLE l = atomic_load(&library);
+    if (!l) {
+        // Not the one of the prefix when this copy is missing: without its fixes After Effects 27 crashes.
+        l = LoadLibraryW(u"nuxfx_d2d1.dll");
+        if (l) no_spikes(l);
+        atomic_store(&library, l);
+    }
+    return l ? GetProcAddress(l, name) : NULL;
+}
+
+// Whether this code belongs to it.
+static int is_wine(const void *code)
+{
+    const char *base = atomic_load(&library);
+    if (!base) return 0;
+    const char *header = base + *(const int32_t *)(base + 0x3c);
+    return (size_t)((const char *)code - base) < *(const uint32_t *)(header + 0x50);    // SizeOfImage
+}
+
+static SRWLOCK lock;
+
+// Replaces one method. The tables are shared by all objects of a class.
+static void hook(void **table, int slot, void *mine, _Atomic(void *) *original)
+{
+    uint32_t old;
+    if (table[slot] == mine || !VirtualProtect(&table[slot], sizeof(void *), 4 /* PAGE_READWRITE */, &old)) return;
+    atomic_store(original, table[slot]);
+    atomic_store((_Atomic(void *) *)&table[slot], mine);
+    VirtualProtect(&table[slot], sizeof(void *), old, &old);
+}
+
+// ---- Matrices ----
+
+static matrix multiply(const matrix *m, const matrix *n)
+{
+    return (matrix){m->a * n->a + m->b * n->c, m->a * n->b + m->b * n->d, m->c * n->a + m->d * n->c, m->c * n->b + m->d * n->d,
+                    m->x * n->a + m->y * n->c + n->x, m->x * n->b + m->y * n->d + n->y};
+}
+static int invert(const matrix *m, matrix *out)
+{
+    float d = m->a * m->d - m->b * m->c;
+    if (!(d > 1e-12f || d < -1e-12f)) return 0;
+    *out = (matrix){m->d / d, -m->b / d, -m->c / d, m->a / d, (m->c * m->y - m->d * m->x) / d, (m->b * m->x - m->a * m->y) / d};
+    return 1;
+}
+static int keeps_rectangles(const matrix *m)
+{
+    return (m->b == 0 && m->c == 0) || (m->a == 0 && m->d == 0);
+}
+// "No limit" is an infinite rectangle in Direct2D. Infinity times zero is not a number, so it becomes a large one.
+static float limit(float v, float other)
+{
+    return v > -1e6f && v < 1e6f ? v : v >= 1e6f ? 1e6f : v <= -1e6f ? -1e6f : other;
+}
+static rect finite(const rect *r)
+{
+    return (rect){limit(r->left, -1e6f), limit(r->top, -1e6f), limit(r->right, 1e6f), limit(r->bottom, 1e6f)};
+}
+
+// ---- Layers ----
+
+struct frame {
+    struct frame *next;
+    void *context;
+    int clips;                  // clips to take back; -1: the layer was passed on to Wine (command lists)
+    void *target, *bitmap;      // the real target and the bitmap that stands in for it
+    void *mask, *brush;
+    matrix mask_transform, world;
+    float opacity;
+};
+static struct frame *frames;    // of all contexts, the newest first
+
+static _Atomic(void *) wine_push, wine_push1, wine_pop, wine_flush;
+
+static void set_transform(void *c, const matrix *m) { ((void (*)(void *, const matrix *))SLOT(c, CTX_SET_TRANSFORM))(c, m); }
+static void get_transform(void *c, matrix *m) { ((void (*)(void *, matrix *))SLOT(c, CTX_GET_TRANSFORM))(c, m); }
+static void set_target(void *c, void *t) { ((void (*)(void *, void *))SLOT(c, CTX_SET_TARGET))(c, t); }
+static void push_clip(void *c, const matrix *m, const rect *r)
+{
+    set_transform(c, m);
+    ((void (*)(void *, const rect *, uint32_t))SLOT(c, CTX_PUSH_CLIP))(c, r, ALIASED);
+}
+
+// The mask as a rectangle, when it is one.
+static int mask_rectangle(void *mask, rect *r, matrix *m)
+{
+    void *g = query(mask, &iid_rectangle);
+    if (g) {
+        ((void (*)(void *, rect *))SLOT(g, GEOMETRY_GET))(g, r);
+        release(g);
+        return keeps_rectangles(m);
+    }
+    if ((g = query(mask, &iid_transformed))) {
+        void *source = NULL;
+        matrix t, all;
+        ((void (*)(void *, void **))SLOT(g, GEOMETRY_GET))(g, &source);
+        ((void (*)(void *, matrix *))SLOT(g, TRANSFORMED_MATRIX))(g, &t);
+        release(g);
+        all = multiply(&t, m);
+        int found = source && mask_rectangle(source, r, &all);
+        release(source);
+        if (found) *m = all;
+        return found;
+    }
+    return 0;
+}
+
+static void *stand_in(void *c)
+{
+    bitmap_properties p = {.options = BITMAP_TARGET};
+    size s = {0, 0};
+    void *bitmap = NULL;
+    ((void *(*)(void *, pixel_format *))SLOT(c, CTX_PIXEL_FORMAT))(c, &p.format);
+    ((void *(*)(void *, size *))SLOT(c, CTX_PIXEL_SIZE))(c, &s);
+    ((void (*)(void *, float *, float *))SLOT(c, CTX_DPI))(c, &p.dpi_x, &p.dpi_y);
+    p.format.alpha = PREMULTIPLIED;
+    HRESULT hr = ((HRESULT (*)(void *, size, const void *, uint32_t, const bitmap_properties *, void **))SLOT(c, CTX_CREATE_BITMAP))(
+        c, s, NULL, 0, &p, &bitmap);
+    return hr >= 0 ? bitmap : NULL;
+}
+
+static void *whole(void *geometry);
+static int push(void *c, const layer_parameters *p)
+{
+    void *mask = whole(p->mask);
+    struct frame *f = HeapAlloc(GetProcessHeap(), 8 /* zeroed */, sizeof(*f));
+    void *target = NULL, *commands;
+    if (!f) return 0;
+    f->context = c;
+    ((void (*)(void *, void **))SLOT(c, CTX_GET_TARGET))(c, &target);
+    if (!target || (commands = query(target, &iid_commands))) {
+        if (target) release(commands);
+        release(target);
+        f->clips = -1;
+    } else {
+        rect bounds = finite(&p->bounds), r;
+        get_transform(c, &f->world);
+        matrix m = multiply(&p->transform, &f->world);
+        int plain = p->opacity >= 1.0f && !p->brush, rectangle = mask && mask_rectangle(mask, &r, &m);
+        if (!(plain && (!mask || rectangle)) && (f->bitmap = stand_in(c))) {
+            static const float nothing[4];
+            f->target = target;
+            f->opacity = p->opacity;
+            f->mask_transform = p->transform;
+            if ((f->mask = mask)) ((uint32_t (*)(void *))SLOT(f->mask, ADDREF))(f->mask);
+            if ((f->brush = p->brush)) ((uint32_t (*)(void *))SLOT(f->brush, ADDREF))(f->brush);
+            set_target(c, f->bitmap);
+            ((void (*)(void *, const float *))SLOT(c, CTX_CLEAR))(c, nothing);
+        } else {
+            release(target);
+            if (rectangle) {
+                r = finite(&r);
+                push_clip(c, &m, &r);
+                f->clips++;
+            }
+        }
+        push_clip(c, &f->world, &bounds);
+        f->clips++;
+        trace("push %p clips %d bitmap %d opacity %d", c, f->clips, f->bitmap != NULL, (int)(p->opacity * 100));
+    }
+    int own = f->clips >= 0;
+    AcquireSRWLockExclusive(&lock);
+    f->next = frames;
+    frames = f;
+    ReleaseSRWLockExclusive(&lock);
+    return own;
+}
+
+static void push_layer(void *c, const layer_parameters *p, void *layer)
+{
+    if (!p || !push(c, p)) ((void (*)(void *, const void *, void *))atomic_load(&wine_push))(c, p, layer);
+}
+static void push_layer1(void *c, const layer_parameters *p, void *layer)
+{
+    if (!p || !push(c, p)) ((void (*)(void *, const void *, void *))atomic_load(&wine_push1))(c, p, layer);
+}
+
+// Paints what was drawn into the layer on the real target.
+static void paint(void *c, struct frame *f)
+{
+    matrix now, m = f->mask ? multiply(&f->mask_transform, &f->world) : (matrix){1, 0, 0, 1, 0, 0};
+    bitmap_brush_properties how = {CLAMP, CLAMP, NEAREST};
+    brush_properties b = {.opacity = f->opacity};
+    void *brush = NULL;
+    if (!invert(&m, &b.transform)) return;                      // a mask without an area
+    ((HRESULT (*)(void *, void *, const bitmap_brush_properties *, const brush_properties *, void **))SLOT(c, CTX_CREATE_BITMAP_BRUSH))(
+        c, f->bitmap, &how, &b, &brush);
+    if (!brush) return;
+    uint32_t blend = ((uint32_t (*)(void *))SLOT(c, CTX_GET_BLEND))(c);
+    if (blend) ((void (*)(void *, uint32_t))SLOT(c, CTX_SET_BLEND))(c, 0);
+    get_transform(c, &now);
+    set_transform(c, &m);
+    if (f->mask || f->brush) {
+        void *shape = f->mask;
+        matrix old, t;
+        if (f->brush) {
+            // The opacity brush belongs to the coordinates of the layer, not to those of the mask.
+            ((void (*)(void *, matrix *))SLOT(f->brush, BRUSH_GET_TRANSFORM))(f->brush, &old);
+            t = multiply(&old, &f->world);
+            t = multiply(&t, &b.transform);
+            ((void (*)(void *, const matrix *))SLOT(f->brush, BRUSH_SET_TRANSFORM))(f->brush, &t);
+        }
+        if (!shape) {
+            rect all = {-1e6f, -1e6f, 1e6f, 1e6f};
+            void *factory = NULL;
+            ((void (*)(void *, void **))SLOT(c, 3))(c, &factory);
+            ((HRESULT (*)(void *, const rect *, void **))SLOT(factory, FACTORY_RECTANGLE))(factory, &all, &shape);
+            release(factory);
+        }
+        if (shape) ((void (*)(void *, void *, void *, void *))SLOT(c, CTX_FILL_GEOMETRY))(c, shape, brush, f->brush);
+        if (!f->mask) release(shape);
+        if (f->brush) ((void (*)(void *, const matrix *))SLOT(f->brush, BRUSH_SET_TRANSFORM))(f->brush, &old);
+    } else {
+        rect all = {0, 0, 1e6f, 1e6f};
+        ((void (*)(void *, const rect *, void *))SLOT(c, CTX_FILL_RECT))(c, &all, brush);
+    }
+    set_transform(c, &now);
+    if (blend) ((void (*)(void *, uint32_t))SLOT(c, CTX_SET_BLEND))(c, blend);
+    release(brush);
+}
+
+static void pop_layer(void *c)
+{
+    struct frame **p, *f;
+    AcquireSRWLockExclusive(&lock);
+    for (p = &frames; (f = *p) && f->context != c; p = &f->next) ;
+    if (f) *p = f->next;
+    ReleaseSRWLockExclusive(&lock);
+    if (!f || f->clips < 0) {
+        ((void (*)(void *))atomic_load(&wine_pop))(c);
+    } else {
+        while (f->clips--) ((void (*)(void *))SLOT(c, CTX_POP_CLIP))(c);
+        if (f->bitmap) {
+            set_target(c, f->target);
+            paint(c, f);
+            release(f->bitmap);
+            release(f->target);
+            release(f->mask);
+            release(f->brush);
+        }
+    }
+    if (f) HeapFree(GetProcessHeap(), 0, f);
+}
+
+static HRESULT flush(void *c, uint64_t *tag1, uint64_t *tag2)
+{
+    (void)c;
+    if (tag1) *tag1 = 0;
+    if (tag2) *tag2 = 0;
+    return 0;
+}
+
+// ---- Round corners ----
+
+static _Atomic(void *) wine_group, wine_transformed, wine_arc, wine_begin, wine_end, wine_line, wine_lines, wine_bezier,
+    wine_beziers, wine_quadratic, wine_quadratics, wine_close, wine_fill, wine_realize,
+    wine_group_release;
+__attribute__((used)) _Atomic(void *) wine_path[PATH_SLOTS];
+
+// Turned by a multiple of 90 degrees, an ellipse is one that is not turned, with its radii exchanged or not.
+// The paths that are being made, and those whose Close() Wine has not seen yet. Wine joins the outlines of two
+// segments without a miter limit, so a line of rounding error between two arcs (the ends of a pill button) that points
+// backwards gets a corner as long as the window: hence the start and the last point.
+typedef struct { void *sink; point start, last; uint32_t segments; uint8_t open, wrong, waiting; } making;
+enum { MAKING = 256, MANY = 32 };
+static making paths[MAKING];
+static int paths_end;                                   // no entry in use from here on
+static atomic_int waiting_paths;
+static SRWLOCK path_lock;
+static _Atomic uint32_t grouping;                       // the thread that makes a group whose path may wait
+static int group_waits;                                 // it does (under group_lock)
+static ptrdiff_t sink_offset;                           // from a path to its sink: Wine keeps both in one object
+
+static making *find(void *sink)
+{
+    for (int i = 0; i < paths_end; i++)
+        if (paths[i].sink == sink) return &paths[i];
+    return NULL;
+}
+static void forget(making *m)
+{
+    if (m->waiting) atomic_fetch_sub(&waiting_paths, 1);
+    *m = (making){0};
+    while (paths_end && !paths[paths_end - 1].sink) paths_end--;
+}
+
+// Something needs the inside of this geometry: now Wine gets the Close() of a path that waits for it.
+__attribute__((used)) void nuxfx_finish(void *geometry)
+{
+    if (!geometry || !atomic_load(&waiting_paths)) return;
+    void *sink = (char *)geometry + sink_offset;
+    AcquireSRWLockExclusive(&path_lock);
+    making *m = find(sink);
+    if (m && m->waiting) {
+        forget(m);
+        ((HRESULT (*)(void *))atomic_load(&wine_close))(sink);
+    }
+    ReleaseSRWLockExclusive(&path_lock);
+}
+
+static HRESULT close_path(void *sink)
+{
+    HRESULT hr;
+    // Wine makes paths of its own, for areas and groups, and looks into them right after this.
+    int own = is_wine(__builtin_return_address(0)) && atomic_load(&grouping) != GetCurrentThreadId();
+    AcquireSRWLockExclusive(&path_lock);
+    making *m = find(sink);
+    if (m && !own && !m->waiting && !m->open && !m->wrong && m->segments >= MANY) {
+        m->waiting = 1;
+        atomic_fetch_add(&waiting_paths, 1);
+        if (atomic_load(&grouping) == GetCurrentThreadId()) group_waits = 1;
+        hr = 0;
+    } else {
+        int twice = m && m->waiting;
+        if (m) forget(m);
+        hr = ((HRESULT (*)(void *))atomic_load(&wine_close))(sink);
+        if (twice) hr = (HRESULT)0x88990001;            // D2DERR_WRONG_STATE
+    }
+    ReleaseSRWLockExclusive(&path_lock);
+    return hr;
+}
+// Wine releases a sink through its path, so this sees the end of both.
+static uint32_t release_path(void *path)
+{
+    AcquireSRWLockExclusive(&path_lock);
+    uint32_t left = ((uint32_t (*)(void *))atomic_load(&wine_path[RELEASE]))(path);
+    making *m = left ? NULL : find((char *)path + sink_offset);
+    if (m) forget(m);
+    ReleaseSRWLockExclusive(&path_lock);
+    return left;
+}
+
+// The methods of a path that ask about the finished path, all with other parameters: finish it and go on to Wine's.
+#define ASK(slot) \
+    void nuxfx_ask_##slot(void); \
+    __asm__(".globl nuxfx_ask_" #slot "\nnuxfx_ask_" #slot ":\n" \
+            "subq $0x78, %rsp\nmovq %rcx, 0x20(%rsp)\nmovq %rdx, 0x28(%rsp)\nmovq %r8, 0x30(%rsp)\nmovq %r9, 0x38(%rsp)\n" \
+            "movups %xmm1, 0x40(%rsp)\nmovups %xmm2, 0x50(%rsp)\nmovups %xmm3, 0x60(%rsp)\ncall nuxfx_finish\n" \
+            "movq 0x20(%rsp), %rcx\nmovq 0x28(%rsp), %rdx\nmovq 0x30(%rsp), %r8\nmovq 0x38(%rsp), %r9\n" \
+            "movups 0x40(%rsp), %xmm1\nmovups 0x50(%rsp), %xmm2\nmovups 0x60(%rsp), %xmm3\naddq $0x78, %rsp\n" \
+            "jmpq *wine_path+8*" #slot "(%rip)\n");
+ASK(4) ASK(5) ASK(6) ASK(7) ASK(8) ASK(9) ASK(10) ASK(11) ASK(12) ASK(13) ASK(14) ASK(15) ASK(16) ASK(18) ASK(19) ASK(20) ASK(21)
+static void (*const asks[PATH_SLOTS])(void) = {
+    [4] = nuxfx_ask_4, nuxfx_ask_5, nuxfx_ask_6, nuxfx_ask_7, nuxfx_ask_8, nuxfx_ask_9, nuxfx_ask_10, nuxfx_ask_11, nuxfx_ask_12,
+    nuxfx_ask_13, nuxfx_ask_14, nuxfx_ask_15, nuxfx_ask_16, [18] = nuxfx_ask_18, nuxfx_ask_19, nuxfx_ask_20, nuxfx_ask_21,
+};
+
+static float size_of(float v) { return v < 0 ? -v : v; }
+static int same(point a, point b)
+{
+    float most = size_of(a.x) > size_of(a.y) ? size_of(a.x) : size_of(a.y);
+    return size_of(a.x - b.x) <= most * 4e-6f && size_of(a.y - b.y) <= most * 4e-6f;
+}
+
+// The next point of the figure of this sink: 0 when the figure is there already. A return to the start ends on it.
+static int advance(void *sink, point *to)
+{
+    int moves = 1;
+    AcquireSRWLockExclusive(&path_lock);
+    making *m = find(sink);
+    if (m && !m->open) m->wrong = 1;
+    if (m && m->open) {
+        if (same(m->start, *to)) *to = m->start;
+        moves = !same(m->last, *to);
+        if (moves) m->last = *to;
+        m->segments++;
+    }
+    ReleaseSRWLockExclusive(&path_lock);
+    return moves;
+}
+
+static void begin_figure(void *sink, point start, uint32_t kind)
+{
+    AcquireSRWLockExclusive(&path_lock);
+    making *m = find(sink);
+    if (m && m->waiting) {                              // after Close(), which Wine has to know to refuse this
+        forget(m);
+        ((HRESULT (*)(void *))atomic_load(&wine_close))(sink);
+    } else {
+        for (int i = 0; !m && i < MAKING; i++)
+            if (!paths[i].sink) {
+                m = &paths[i];
+                m->sink = sink;
+                if (i >= paths_end) paths_end = i + 1;
+            }
+        if (m) {                                        // with 256 others it goes to Wine as it is
+            if (m->open) m->wrong = 1;
+            m->open = 1;
+            m->start = m->last = start;
+        }
+    }
+    ReleaseSRWLockExclusive(&path_lock);
+    ((void (*)(void *, point, uint32_t))atomic_load(&wine_begin))(sink, start, kind);
+}
+static void end_figure(void *sink, uint32_t end)
+{
+    AcquireSRWLockExclusive(&path_lock);
+    making *m = find(sink);
+    if (m) {
+        if (!m->open) m->wrong = 1;
+        m->open = 0;
+    }
+    ReleaseSRWLockExclusive(&path_lock);
+    ((void (*)(void *, uint32_t))atomic_load(&wine_end))(sink, end);
+}
+static void add_lines(void *sink, const point *p, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; i++) {
+        point to = p[i];
+        if (advance(sink, &to)) ((void (*)(void *, const point *, uint32_t))atomic_load(&wine_lines))(sink, &to, 1);
+    }
+}
+static void add_line(void *sink, point p) { add_lines(sink, &p, 1); }
+static void add_beziers(void *sink, const bezier *b, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; i++) {
+        bezier one = b[i];
+        advance(sink, &one.p3);
+        ((void (*)(void *, const bezier *, uint32_t))atomic_load(&wine_beziers))(sink, &one, 1);
+    }
+}
+static void add_bezier(void *sink, const bezier *b) { add_beziers(sink, b, 1); }
+static void add_quadratics(void *sink, const quadratic *q, uint32_t count)
+{
+    for (uint32_t i = 0; i < count; i++) {
+        quadratic one = q[i];
+        advance(sink, &one.p2);
+        ((void (*)(void *, const quadratic *, uint32_t))atomic_load(&wine_quadratics))(sink, &one, 1);
+    }
+}
+static void add_quadratic(void *sink, const quadratic *q) { add_quadratics(sink, q, 1); }
+
+static void add_arc(void *sink, const arc *given)
+{
+    arc a = *given;
+    int quarters = a.angle > -1e4f && a.angle < 1e4f ? (int)(a.angle / 90) : 0;
+    float rest = a.angle - (float)quarters * 90;
+    if (a.rx == a.ry) {
+        a.angle = 0;
+    } else if (rest > -1e-3f && rest < 1e-3f) {
+        a.angle = 0;
+        if (quarters & 1) {
+            a.rx = given->ry;
+            a.ry = given->rx;
+        }
+    }
+    int moves = advance(sink, &a.end);
+    if (moves) ((void (*)(void *, const arc *))atomic_load(&wine_arc))(sink, &a);
+}
+
+// A path in place of a rounded rectangle, or the geometry itself. The result has its own reference.
+static void *corrected(void *factory, void *geometry)
+{
+    void *g = query(geometry, &iid_rounded), *path = NULL, *sink = NULL;
+    rounded q;
+    if (g) {
+        ((void (*)(void *, rounded *))SLOT(g, GEOMETRY_GET))(g, &q);
+        release(g);
+        float l = q.r.left < q.r.right ? q.r.left : q.r.right, r = q.r.left < q.r.right ? q.r.right : q.r.left;
+        float t = q.r.top < q.r.bottom ? q.r.top : q.r.bottom, b = q.r.top < q.r.bottom ? q.r.bottom : q.r.top;
+        float x = q.rx < (r - l) / 2 ? q.rx : (r - l) / 2, y = q.ry < (b - t) / 2 ? q.ry : (b - t) / 2;
+        if (x > 0 && y > 0 && ((HRESULT (*)(void *, void **))SLOT(factory, FACTORY_PATH))(factory, &path) >= 0) {
+            const float k = 0.44771525f;                        // 1 - the length of the handles of a quarter circle
+            const struct { point line; bezier corner; } side[4] = {
+                {{r - x, t}, {{r - x * k, t}, {r, t + y * k}, {r, t + y}}},
+                {{r, b - y}, {{r, b - y * k}, {r - x * k, b}, {r - x, b}}},
+                {{l + x, b}, {{l + x * k, b}, {l, b - y * k}, {l, b - y}}},
+                {{l, t + y}, {{l, t + y * k}, {l + x * k, t}, {l + x, t}}},
+            };
+            HRESULT hr = ((HRESULT (*)(void *, void **))SLOT(path, GEOMETRY_GET))(path, &sink);
+            if (hr >= 0) {
+                ((void (*)(void *, point, uint32_t))SLOT(sink, SINK_BEGIN))(sink, (point){l + x, t}, 0);
+                for (int i = 0; i < 4; i++) {
+                    ((void (*)(void *, point))SLOT(sink, SINK_LINE))(sink, side[i].line);
+                    ((void (*)(void *, const bezier *))SLOT(sink, SINK_BEZIER))(sink, &side[i].corner);
+                }
+                ((void (*)(void *, uint32_t))SLOT(sink, SINK_END))(sink, 1 /* closed */);
+                hr = ((HRESULT (*)(void *))SLOT(sink, SINK_CLOSE))(sink);
+                release(sink);
+            }
+            if (hr >= 0) return path;
+            release(path);
+        }
+    }
+    if (geometry) ((uint32_t (*)(void *))SLOT(geometry, ADDREF))(geometry);
+    return geometry;
+}
+
+// Groups without their inside. Wine copies it from the path of the group when it makes the group, so a complete one is
+// made when it is needed, and lives as long as the first.
+static struct { void *group, *whole; } groups[256];
+static int groups_end;
+static atomic_int part_groups;
+static SRWLOCK group_lock;
+
+static uint32_t release_group(void *group)
+{
+    void *second = NULL;
+    AcquireSRWLockExclusive(&group_lock);
+    uint32_t left = ((uint32_t (*)(void *))atomic_load(&wine_group_release))(group);
+    for (int i = 0; !left && i < groups_end; i++)
+        if (groups[i].group == group) {
+            second = groups[i].whole;
+            groups[i].group = groups[i].whole = NULL;
+            while (groups_end && !groups[groups_end - 1].group) groups_end--;
+            atomic_fetch_sub(&part_groups, 1);
+            break;
+        }
+    ReleaseSRWLockExclusive(&group_lock);
+    release(second);
+    return left;
+}
+
+static HRESULT make_group(void *factory, uint32_t mode, void **geometries, uint32_t count, void **out, int may_wait)
+{
+    HRESULT (*create)(void *, uint32_t, void **, uint32_t, void **) = atomic_load(&wine_group);
+    int place = 0;
+    while (place < 256 && groups[place].group) place++;
+    group_waits = 0;
+    if (may_wait && place < 256) atomic_store(&grouping, GetCurrentThreadId());
+    HRESULT hr = create(factory, mode, geometries, count, out);
+    atomic_store(&grouping, 0);
+    if (hr >= 0 && group_waits) {
+        hook(*(void ***)*out, RELEASE, release_group, &wine_group_release);
+        groups[place].group = *out;
+        if (place >= groups_end) groups_end = place + 1;
+        atomic_fetch_add(&part_groups, 1);
+    }
+    return hr;
+}
+
+// The geometry to use where the inside matters. It belongs to the one given.
+static void *whole(void *geometry)
+{
+    nuxfx_finish(geometry);
+    if (!geometry || !atomic_load(&part_groups)) return geometry;
+    AcquireSRWLockExclusive(&group_lock);
+    for (int i = 0; i < groups_end; i++) {
+        if (groups[i].group != geometry) continue;
+        if (!groups[i].whole) {
+            uint32_t mode = ((uint32_t (*)(void *))SLOT(geometry, GROUP_MODE))(geometry);
+            uint32_t count = ((uint32_t (*)(void *))SLOT(geometry, GROUP_COUNT))(geometry);
+            void *factory = NULL, **from = HeapAlloc(GetProcessHeap(), 8 /* zeroed */, count * sizeof(*from));
+            ((void (*)(void *, void **))SLOT(geometry, 3))(geometry, &factory);
+            if (from) {
+                ((void (*)(void *, void **, uint32_t))SLOT(geometry, GROUP_SOURCES))(geometry, from, count);
+                if (make_group(factory, mode, from, count, &groups[i].whole, 0) < 0) groups[i].whole = NULL;
+                for (uint32_t k = 0; k < count; k++) release(from[k]);
+                HeapFree(GetProcessHeap(), 0, from);
+            }
+            release(factory);
+        }
+        if (groups[i].whole) geometry = groups[i].whole;
+        break;
+    }
+    ReleaseSRWLockExclusive(&group_lock);
+    return geometry;
+}
+
+static void fill_geometry(void *c, void *geometry, void *brush, void *opacity)
+{
+    ((void (*)(void *, void *, void *, void *))atomic_load(&wine_fill))(c, whole(geometry), brush, opacity);
+}
+static HRESULT realize_fill(void *c, void *geometry, float tolerance, void **out)
+{
+    return ((HRESULT (*)(void *, void *, float, void **))atomic_load(&wine_realize))(c, whole(geometry), tolerance, out);
+}
+
+static HRESULT create_transformed(void *factory, void *geometry, const matrix *m, void **out)
+{
+    void *g = corrected(factory, whole(geometry));       // it copies the inside of its source
+    HRESULT hr = ((HRESULT (*)(void *, void *, const matrix *, void **))atomic_load(&wine_transformed))(factory, g, m, out);
+    release(g);
+    return hr;
+}
+
+static HRESULT create_group(void *factory, uint32_t mode, void **geometries, uint32_t count, void **out)
+{
+    void **own = geometries && count ? HeapAlloc(GetProcessHeap(), 0, count * sizeof(*own)) : NULL;
+    for (uint32_t i = 0; own && i < count; i++) own[i] = corrected(factory, geometries[i]);
+    AcquireSRWLockExclusive(&group_lock);
+    HRESULT hr = make_group(factory, mode, own ? own : geometries, count, out, 1);
+    ReleaseSRWLockExclusive(&group_lock);
+    for (uint32_t i = 0; own && i < count; i++) release(own[i]);
+    if (own) HeapFree(GetProcessHeap(), 0, own);
+    return hr;
+}
+
+// ---- Finding the tables ----
+
+static void hook_context(void *object)
+{
+    void *c = query(object, &iid_context);
+    if (!c) return;
+    void **table = *(void ***)c;
+    AcquireSRWLockExclusive(&lock);
+    hook(table, CTX_PUSH, push_layer, &wine_push);
+    hook(table, CTX_PUSH1, push_layer1, &wine_push1);
+    hook(table, CTX_POP, pop_layer, &wine_pop);
+    hook(table, CTX_FLUSH, flush, &wine_flush);
+    hook(table, CTX_FILL_GEOMETRY, fill_geometry, &wine_fill);
+    void *newer = query(object, &iid_context1);
+    if (newer) hook(*(void ***)newer, CTX_REALIZE_FILL, realize_fill, &wine_realize);
+    release(newer);
+    ReleaseSRWLockExclusive(&lock);
+    release(c);
+}
+
+// All contexts have the same table, so one that is thrown away again is enough.
+static void hook_device(void *device)
+{
+    static atomic_int done;
+    void *c = NULL;
+    if (!device || atomic_load(&done)) return;
+    if (((HRESULT (*)(void *, uint32_t, void **))SLOT(device, DEVICE_CONTEXT))(device, 0, &c) >= 0 && c) {
+        hook_context(c);
+        release(c);
+        atomic_store(&done, 1);
+    }
+}
+
+// The methods of the factory that make targets and devices: hwnd, wic, dxgi, dc and one CreateDevice per version.
+enum { MAKERS = 11 };
+static const struct { uint8_t slot, device; } makers[MAKERS] = {
+    {13, 0}, {14, 0}, {15, 0}, {16, 0}, {17, 1}, {27, 1}, {28, 1}, {29, 1}, {30, 1}, {31, 1}, {32, 1},
+};
+static _Atomic(void *) wine_make[MAKERS];
+
+static HRESULT made(int i, HRESULT hr, void **out)
+{
+    if (hr >= 0 && out && *out) {
+        if (makers[i].device) hook_device(*out);
+        else hook_context(*out);
+    }
+    return hr;
+}
+#define MAKE2(i) static HRESULT make##i(void *f, void *a, void **out) \
+    { return made(i, ((HRESULT (*)(void *, void *, void **))atomic_load(&wine_make[i]))(f, a, out), out); }
+#define MAKE3(i) static HRESULT make##i(void *f, void *a, void *b, void **out) \
+    { return made(i, ((HRESULT (*)(void *, void *, void *, void **))atomic_load(&wine_make[i]))(f, a, b, out), out); }
+MAKE3(0) MAKE3(1) MAKE3(2) MAKE2(3) MAKE2(4) MAKE2(5) MAKE2(6) MAKE2(7) MAKE2(8) MAKE2(9) MAKE2(10)
+
+// The table of the sinks: from the one of a path that is thrown away again.
+static void hook_sink(void *factory)
+{
+    static atomic_int done;
+    void *path = NULL, *sink = NULL;
+    if (atomic_load(&done) || ((HRESULT (*)(void *, void **))SLOT(factory, FACTORY_PATH))(factory, &path) < 0) return;
+    if (((HRESULT (*)(void *, void **))SLOT(path, GEOMETRY_GET))(path, &sink) >= 0) {
+        AcquireSRWLockExclusive(&lock);
+        void **table = *(void ***)sink;
+        hook(table, SINK_BEGIN, begin_figure, &wine_begin);
+        hook(table, SINK_LINES, add_lines, &wine_lines);
+        hook(table, SINK_BEZIERS, add_beziers, &wine_beziers);
+        hook(table, SINK_END, end_figure, &wine_end);
+        hook(table, SINK_LINE, add_line, &wine_line);
+        hook(table, SINK_BEZIER, add_bezier, &wine_bezier);
+        hook(table, SINK_QUADRATIC, add_quadratic, &wine_quadratic);
+        hook(table, SINK_QUADRATICS, add_quadratics, &wine_quadratics);
+        hook(table, SINK_ARC, add_arc, &wine_arc);
+        hook(table, SINK_CLOSE, close_path, &wine_close);
+        table = *(void ***)path;
+        sink_offset = (char *)sink - (char *)path;
+        hook(table, RELEASE, release_path, &wine_path[RELEASE]);
+        for (int i = 0; i < PATH_SLOTS; i++)
+            if (asks[i]) hook(table, i, (void *)asks[i], &wine_path[i]);
+        ReleaseSRWLockExclusive(&lock);
+        atomic_store(&done, 1);
+        ((HRESULT (*)(void *))SLOT(sink, SINK_CLOSE))(sink);
+        release(sink);
+    }
+    release(path);
+}
+
+static void hook_factory(void *object)
+{
+    static void *const mine[MAKERS] = {make0, make1, make2, make3, make4, make5, make6, make7, make8, make9, make10};
+    void *f = query(object, &iid_factory);
+    if (!f) return;
+    void **table = *(void ***)f;
+    AcquireSRWLockExclusive(&lock);
+    hook(table, FACTORY_GROUP, create_group, &wine_group);
+    hook(table, FACTORY_TRANSFORMED, create_transformed, &wine_transformed);
+    for (int i = 0; i < MAKERS; i++) hook(table, makers[i].slot, mine[i], &wine_make[i]);
+    ReleaseSRWLockExclusive(&lock);
+    hook_sink(f);
+    release(f);
+}
+
+EXPORT HRESULT D2D1CreateFactory(uint32_t type, const GUID *iid, const void *options, void **out)
+{
+    HRESULT (*create)(uint32_t, const GUID *, const void *, void **) = wine_function("D2D1CreateFactory");
+    if (!create) return (HRESULT)0x80004005;
+    HRESULT hr = create(type, iid, options, out);
+    if (hr >= 0 && out && *out) hook_factory(*out);
+    return hr;
+}
+EXPORT HRESULT D2D1CreateDevice(void *dxgi, const void *properties, void **device)
+{
+    HRESULT (*create)(void *, const void *, void **) = wine_function("D2D1CreateDevice");
+    if (!create) return (HRESULT)0x80004005;
+    HRESULT hr = create(dxgi, properties, device);
+    if (hr >= 0 && device && *device) {
+        void *factory = NULL;
+        ((void (*)(void *, void **))SLOT(*device, 3))(*device, &factory);
+        if (factory) hook_factory(factory);
+        release(factory);
+        hook_device(*device);
+    }
+    return hr;
+}
+EXPORT HRESULT D2D1CreateDeviceContext(void *surface, const void *properties, void **context)
+{
+    HRESULT (*create)(void *, const void *, void **) = wine_function("D2D1CreateDeviceContext");
+    if (!create) return (HRESULT)0x80004005;
+    HRESULT hr = create(surface, properties, context);
+    if (hr >= 0 && context && *context) {
+        void *factory = NULL;
+        ((void (*)(void *, void **))SLOT(*context, 3))(*context, &factory);
+        if (factory) hook_factory(factory);
+        release(factory);
+        hook_context(*context);
+    }
+    return hr;
+}
+
+int DllMain(HANDLE self, uint32_t reason, void *reserved)
+{
+    (void)reserved;
+    if (reason == 1) DisableThreadLibraryCalls(self);
+    return 1;
+}

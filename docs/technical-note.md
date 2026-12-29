@@ -519,3 +519,59 @@ this machine (OPENCL, and DIRECTX with the flag of point 3).
      imports `nvcuda` directly (the CUDA dependency lives in GPUFoundation and the project GPU type), so
      MediaCore loading works as on NVIDIA; a third-party plugin that imports CUDA itself still cannot load
      on AMD, with or without this setup.
+
+## 19. Panels that lose their controls during playback (December 2026)
+
+After Effects 27 under Wine 11.17, X11 driver, NVIDIA. When a RAM preview started, most controls of the Composition
+panel's bottom bar, the timeline's search field and the values of the Properties panel disappeared. Round buttons
+looked like bones, and the "Save changes" dialog was black in 4 of 6 starts. There were four causes:
+
+1. `PushLayer()` and `PopLayer()` do nothing in Wine's Direct2D. After Effects pushes a layer whose mask is the area to
+   redraw, paints the background and then only the controls in that area. Without the mask the background covers the
+   whole panel.
+2. `d2d_arc_to_bezier()` uses the wrong matrix for the centre of an arc whose ellipse is turned. After Effects gives
+   the arcs of its round corners a rotation of 90 degrees. `d2d_rounded_rectangle_geometry_stream()` has wrong signs.
+3. Wine joins the segments of an outline without a miter limit. Two arcs of a pill button meet at a line whose length is
+   a rounding error; when it points backwards, the corner runs through the whole window.
+4. Wine's X11 driver copies the frame of a child window as soon as the present returns, sometimes before the X server
+   has drawn it. When no other frame follows, the window keeps the old picture, or stays black.
+
+`scripts/tools/d2d1_layers.c` repairs 1 to 3 by replacing methods in the tables of Wine's objects. `scripts/tools/vk_present.c`
+repairs 4: the present returns when the frame is there (0.2 to 2 ms, 8 ms at most). With both, no pixel outside of the
+picture and the timeline changed during 5 seconds of playback, and the dialog was complete in every start.
+
+Two things to know when changing the library. Adobe's modules import `d2d1.dll` by ordinal, so
+`scripts/tools/d2d1_layers.def` has to keep Microsoft's numbers. And Wine does not load a copy under another name while
+it has the "Wine builtin DLL" signature at offset 64, so `build_d2d1.sh` clears it.
+
+## 20. A slow time ruler, spikes, and doubled menu entries (December 2026)
+
+Dragging the current-time indicator over cached frames kept After Effects' main thread busy for 96% of the time, 70% of
+it in Wine's Direct2D. `Close()` on a path divides its inside into triangles and looks for crossings of all its
+segments with each other. A motion path is one figure of about 1000 lines, which takes 10 to 16 ms, and After Effects
+puts it into several geometry groups for each step. It only draws the line of these groups, and the line is ready before
+`Close()`.
+
+`scripts/tools/d2d1_layers.c` now keeps the `Close()` of a path with 32 segments or more until something needs the
+inside: a filling, a layer mask, a transformed geometry or a question such as `GetBounds()`. Wine copies the inside of a
+group when it makes the group, so a group that is filled after all gets a second, complete one. From the motion of the
+mouse to the first changed pixel, over cached frames (RTX 4060 Ti, median of 40 steps, both under the same load):
+
+| | before | after |
+|---|---|---|
+| picture in the Composition panel | 59.9 ms | 14.7 ms |
+| time indicator in the timeline | 72.0 ms | 28.2 ms |
+
+Motion paths also had a thin spike at their end. `d2d_geometry_outline_add_join()` extends an outline by 25 units where
+two segments have exactly the same direction, whether the line goes back or straight on. Straight on, the extension lies
+under the next segments and shows only where the line ends or bends soon after. The library sets the factor to 0 in the loaded
+copy, if it is the only constant of 25 and has one reader. Moving the points a little instead made Wine's `Close()` run
+for ever at After Effects' start. Wine still has no miter limit for sharp corners.
+
+`AEGNUX_GL_DISPLAY=1` was tried again with these repairs: the frames of the Composition panel still stay black, so After
+Effects 27 keeps its software path there.
+
+`draw_menu_item()` in Wine's `win32u.so` draws a disabled entry in white, one pixel off, and in grey over it. That
+suits a light menu; in After Effects' dark ones the letters look doubled. `scripts/tools/menu_text.c` turns off the two
+jumps to the white text in the memory of After Effects' processes. The runner's file does not change, because PremiereNux
+may share it. When the code looks different, nothing happens.

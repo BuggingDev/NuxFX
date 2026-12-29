@@ -834,7 +834,7 @@ chmod -R u+rwX,go+rX "$AE_DIR" 2> /dev/null || true
 if [ "$SHARED" = 1 ]; then
     # Keep both Direct2D fixes and Adobe's compiler local to After Effects.
     d2d="$AE_DIR/d2d1.dll"
-    [ ! -e "$d2d" ] || grep -aq "Wine builtin DLL" "$d2d" || die "refusing to replace $d2d"
+    [ ! -e "$d2d" ] || grep -aqF -e "Wine builtin DLL" -e "NuxFX Direct2D layers" "$d2d" || die "refusing to replace $d2d"
     run "local Direct2D" install -m644 "$WINE_BIN_DIR/../lib/wine/x86_64-windows/d2d1.dll" "$d2d"
     run "After Effects Direct2D fixes" "$HERE/scripts/patch_wine_d2d1.sh" "$d2d"
     if [ -f "$AE_DIR/CEPHtmlEngine/d3dcompiler_47.dll" ] && [ ! -e "$AE_DIR/d3dcompiler_47.dll" ]; then
@@ -998,6 +998,10 @@ if [ "$SHARED" = 1 ]; then
     touch "$WINEPREFIX/.nuxfx-shared" || die "cannot mark shared prefix"
 fi
 soft "building native launcher" "$HERE/scripts/build_launch.sh"
+if [ -f "$AE_DIR/CEPHtmlEngine/d3dcompiler_47.dll" ]; then
+    soft "building the interface shader cache" "$HERE/scripts/build_shader_cache.sh"
+fi
+soft "building the Direct2D layers" "$HERE/scripts/build_d2d1.sh"
 step "Plugins and extensions"
 copy_in() { # SRC DEST
     mkdir -p "$2"

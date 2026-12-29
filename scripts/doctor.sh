@@ -108,7 +108,8 @@ else
 fi
 if [ -x "$WINE_BIN_DIR/wine" ]; then
     D2D_ARGS=()
-    if aegnux_shared; then D2D_ARGS+=("$AE_DIR/d2d1.dll"); fi
+    if [ -f "$AE_DIR/nuxfx_d2d1.dll" ]; then D2D_ARGS+=("$AE_DIR/nuxfx_d2d1.dll")
+    elif aegnux_shared; then D2D_ARGS+=("$AE_DIR/d2d1.dll"); fi
     D2D_OUT=$("$AEGNUX_SCRIPTS_DIR/patch_wine_d2d1.sh" --check "${D2D_ARGS[@]}" 2>&1); D2D_RC=$?
     case "$D2D_RC" in
         1) fail "Direct2D: $D2D_OUT" ;;
@@ -118,6 +119,58 @@ if [ -x "$WINE_BIN_DIR/wine" ]; then
                case "$l" in *"not found"*) warn "Direct2D: ${l#d2d1.dll: }" ;; esac
            done <<< "$D2D_OUT" ;;
     esac
+    if [ ! -f "$AE_DIR/AfterFX.exe" ]; then :
+    elif [ -f "$AE_DIR/nuxfx_d2d1.dll" ] && grep -aqF "NuxFX Direct2D layers" "$AE_DIR/d2d1.dll" 2> /dev/null; then
+        ok "Direct2D layers: installed"
+    elif grep -aqF "NuxFX Direct2D layers" "$AE_DIR/d2d1.dll" 2> /dev/null; then
+        fail "Direct2D layers: nuxfx_d2d1.dll is missing next to d2d1.dll, After Effects cannot draw; run scripts/build_d2d1.sh"
+    else
+        warn "Direct2D layers: not installed. Parts of panels disappear while After Effects redraws them, also during playback; run scripts/build_d2d1.sh (needs clang and lld, or MinGW-w64)"
+    fi
+fi
+if [ -f "$AE_DIR/CEPHtmlEngine/d3dcompiler_47.dll" ]; then
+    if [ "${AEGNUX_SHADER_CACHE:-1}" != 1 ]; then
+        ok "interface shader cache: off (AEGNUX_SHADER_CACHE)"
+    elif grep -aqF "NuxFX shader cache" "$AE_DIR/d3dcompiler_47.dll" 2> /dev/null; then
+        ok "interface shader cache: installed"
+    else
+        warn "interface shader cache: not installed. After Effects compiles its interface shaders again at every start; run scripts/build_shader_cache.sh (needs clang and lld, or MinGW-w64)"
+    fi
+fi
+if [ "${AEGNUX_IMAGE_CACHE_MB:-6144}" = 0 ]; then
+    ok "module cache: off (AEGNUX_IMAGE_CACHE_MB)"
+elif [ -f "$AEGNUX_HOME/lib/nuxfx_images.so" ] && [ -x "$AEGNUX_HOME/lib/nuxfx-images" ]; then
+    ok "module cache: installed, $("$AEGNUX_HOME/lib/nuxfx-images" --status "$AEGNUX_HOME/cache/images" 2>&1) (filled when After Effects closes)"
+else
+    warn "module cache: not installed. Wine reads all of Adobe's modules into memory at every start; run scripts/build_launch.sh"
+fi
+if [ "${AEGNUX_VK_STARTUP:-1}" != 1 ]; then
+    ok "Vulkan layer for faster panels: off (AEGNUX_VK_STARTUP)"
+elif [ ! -e /proc/driver/nvidia/version ]; then
+    ok "Vulkan layer for faster panels: not used (NVIDIA only)"
+elif [ -f "$AEGNUX_HOME/lib/vulkan/nuxfx_startup.json" ] && [ -f "$AEGNUX_HOME/lib/vulkan/nuxfx_startup.so" ]; then
+    ok "Vulkan layer for faster panels: installed"
+else
+    warn "Vulkan layer for faster panels: not installed; run scripts/build_launch.sh"
+fi
+if [ "${AEGNUX_PRESENT_WAIT:-1}" != 1 ]; then
+    ok "Vulkan layer for complete panels: off (AEGNUX_PRESENT_WAIT)"
+elif [ -f "$AEGNUX_HOME/lib/vulkan/nuxfx_present.json" ] && [ -f "$AEGNUX_HOME/lib/vulkan/nuxfx_present.so" ]; then
+    ok "Vulkan layer for complete panels: installed"
+else
+    warn "Vulkan layer for complete panels: not installed. A dialog can stay black until it is redrawn; run scripts/build_launch.sh"
+fi
+if [ "${AEGNUX_MENU_TEXT:-1}" != 1 ]; then
+    ok "clear disabled menu entries: off (AEGNUX_MENU_TEXT)"
+elif [ -f "$AEGNUX_HOME/lib/nuxfx_menu.so" ]; then
+    ok "clear disabled menu entries: installed"
+else
+    warn "clear disabled menu entries: not installed. They look doubled; run scripts/build_launch.sh"
+fi
+if [ -s "$AEGNUX_HOME/cache/startup.pages" ]; then
+    ok "read-ahead for the first start after a boot: ready"
+else
+    ok "read-ahead for the first start after a boot: the list is made half a minute after the next such start"
 fi
 if [ -f "$WINEPREFIX/system.reg" ]; then ok "prefix: $WINEPREFIX"; else fail "no Wine prefix at $WINEPREFIX (set WINEPREFIX)"; fi
 if grep -aq '^"RelayExclude"' "$WINEPREFIX/user.reg" 2> /dev/null; then warn "the prefix has a RelayExclude list (wine.inf): relay traces hide the critical-section calls; remove it from HKCU\Software\Wine\Debug to see them"; fi

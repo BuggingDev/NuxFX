@@ -75,6 +75,7 @@ fi
 # also when it is interrupted.
 prefetch=
 watcher=
+settle=
 editor=
 native=
 if [ "${AEGNUX_NATIVE_LAUNCH:-1}" = 1 ] && [ -x "$AEGNUX_HOME/lib/nuxfx-launch" ]; then
@@ -86,11 +87,11 @@ cleanup_ae() {
     # A short-lived worker may have finished hours ago. Only signal live
     # jobs owned by this shell, never a new process using its old PID.
     for pid in $(jobs -pr); do
-        if [[ $pid == "$watcher" || $pid == "$prefetch" || $pid == "$editor" ]]; then
+        if [[ $pid == "$watcher" || $pid == "$settle" || $pid == "$prefetch" || $pid == "$editor" ]]; then
             kill -TERM "$pid" 2>/dev/null || true
         fi
     done
-    for pid in "$watcher" "$prefetch" "$editor"; do
+    for pid in "$watcher" "$settle" "$prefetch" "$editor"; do
         if [ -n "$pid" ]; then wait "$pid" 2>/dev/null || true; fi
     done
     aegnux_audio_down
@@ -104,8 +105,29 @@ if aegnux_shared; then
     media_core="$WINEPREFIX/drive_c/Program Files/Adobe/Common/Plug-ins/7.0/MediaCore"
     [ -d "$media_core" ] && export AEGNUX_MEDIA_CORE="$media_core"
 fi
+preload=()
+# Adobe's modules are mapped from the module cache instead of being read into memory (scripts/tools/images.h).
+images="$AEGNUX_HOME/cache/images"
+image_map="$AEGNUX_HOME/lib/nuxfx_images.so"
+unset AEGNUX_IMAGE_DIR
+if [ "${AEGNUX_IMAGE_CACHE_MB:-6144}" != 0 ] && [ -f "$image_map" ] && [[ "$image_map" != *[[:space:]:]* ]] &&
+        mkdir -p -m 700 "$images"; then
+    export AEGNUX_IMAGE_DIR="$images"
+    preload+=("$image_map")
+fi
+# Disabled menu entries without Wine's white shadow, which looks like doubled letters (scripts/tools/menu_text.c).
+menu_text="$AEGNUX_HOME/lib/nuxfx_menu.so"
+if [ "${AEGNUX_MENU_TEXT:-1}" = 1 ] && [ -f "$menu_text" ] && [[ "$menu_text" != *[[:space:]:]* ]]; then
+    preload+=("$menu_text")
+fi
+# The first start after a boot reads the pages that an earlier one needed (scripts/tools/startup_pages.c).
+startup_pages=()
+if mkdir -p "$AEGNUX_HOME/cache"; then
+    startup_pages=("$AEGNUX_HOME/cache/startup.pages" "$AEGNUX_HOME/cache/images" "$WINE_BIN_DIR/.." "$AE_DIR"
+        "$WINEPREFIX/drive_c/windows" "$WINEPREFIX/drive_c/Program Files/Adobe/Common" "$WINEPREFIX/drive_c/Program Files/Common Files/Adobe")
+fi
 if [ -n "$native" ] && [ "${AEGNUX_PREFETCH_MB:-64}" != 0 ]; then
-    (cd "$AE_DIR" && exec "$native" --prefetch "$$") </dev/null >/dev/null 2>&1 &
+    (cd "$AE_DIR" && exec "$native" --prefetch "$$" "${startup_pages[@]}") </dev/null >/dev/null 2>&1 &
     prefetch=$!
 fi
 "$HERE/clear_crash_state.sh" > /dev/null
@@ -121,6 +143,30 @@ audio_plan=$(aegnux_audio_plan)
 AEGNUX_LAUNCH_AUDIO="$audio_plan" "$HERE/ae_prefs.sh" || exit 1
 aegnux_audio_up "$audio_plan"
 aegnux_env "$ae_version"
+# Compiled interface shaders are kept between starts (scripts/build_shader_cache.sh).
+unset AEGNUX_SHADER_CACHE_FILE
+if [ "${AEGNUX_SHADER_CACHE:-1}" = 1 ] && mkdir -p "$AEGNUX_HOME/cache"; then
+    shader_file="$AEGNUX_HOME/cache/shaders.bin"
+    export AEGNUX_SHADER_CACHE_FILE="\\\\?\\unix${shader_file//\//\\}"
+fi
+# Adobe's crash reporter waits a second at every start for a helper that does not work under Wine. This switch is Adobe's.
+if [ "${AEGNUX_CRASH_REPORTER:-0}" != 1 ]; then export DVA_DISABLE_CRASH_REPORTER="${DVA_DISABLE_CRASH_REPORTER:-1}"; fi
+# Panels open faster with a Vulkan layer for NVIDIA's swapchains (scripts/tools/vk_startup.c).
+vk_layer="$AEGNUX_HOME/lib/vulkan"
+if [ "${AEGNUX_VK_STARTUP:-1}" = 1 ] && [ -f "$vk_layer/nuxfx_startup.json" ] && [ -e /proc/driver/nvidia/version ] &&
+        [ "$(aegnux_vulkan_mode)" != dzn ] && [ "$(aegnux_wine_driver)" != wayland ] && [[ "$vk_layer" != *:* ]]; then
+    export VK_ADD_LAYER_PATH="$vk_layer${VK_ADD_LAYER_PATH:+:$VK_ADD_LAYER_PATH}"
+    export VK_INSTANCE_LAYERS="VK_LAYER_NUXFX_startup${VK_INSTANCE_LAYERS:+:$VK_INSTANCE_LAYERS}"
+fi
+# A panel or dialog shows its frame with the present that brings it (scripts/tools/vk_present.c).
+if [ "${AEGNUX_PRESENT_WAIT:-1}" = 1 ] && [ -f "$vk_layer/nuxfx_present.json" ] && [ -f "$vk_layer/nuxfx_present.so" ] &&
+        [ "$(aegnux_vulkan_mode)" != dzn ] && [ "$(aegnux_wine_driver)" = x11 ] && [[ "$vk_layer" != *:* ]]; then
+    case ":${VK_ADD_LAYER_PATH:-}:" in
+        *":$vk_layer:"*) ;;
+        *) export VK_ADD_LAYER_PATH="$vk_layer${VK_ADD_LAYER_PATH:+:$VK_ADD_LAYER_PATH}" ;;
+    esac
+    export VK_INSTANCE_LAYERS="VK_LAYER_NUXFX_present${VK_INSTANCE_LAYERS:+:$VK_INSTANCE_LAYERS}" NUXFX_PRESENT=1
+fi
 if aegnux_shared; then
     export PRNUX_UI_TEXT="${PRNUX_UI_TEXT:-1}" PRNUX_SURFACE_FLUSH_MS="${PRNUX_SURFACE_FLUSH_MS:-1}"
 fi
@@ -148,8 +194,12 @@ if aegnux_shared && [ "${AEGNUX_DISABLE_CUDA:-0}" != 1 ] && [ -f "$WINEPREFIX/dr
         [ -f "$frames" ] && [[ "$frames" != *[[:space:]:]* ]]; then
     export PRNUX_CUDA_CACHE="${AEGNUX_CUDA_CACHE:-0}" PRNUX_GL_UPLOAD="${AEGNUX_GL_UPLOAD:-0}"
     if [ "$PRNUX_CUDA_CACHE" = 1 ] || [ "$PRNUX_GL_UPLOAD" = 1 ]; then
-        command_line+=(env "LD_PRELOAD=$frames${LD_PRELOAD:+:$LD_PRELOAD}")
+        preload+=("$frames")
     fi
+fi
+if [ "${#preload[@]}" -gt 0 ]; then
+    libraries=$(IFS=:; echo "${preload[*]}")
+    command_line+=(env "LD_PRELOAD=$libraries${LD_PRELOAD:+:$LD_PRELOAD}")
 fi
 command_line+=("$WINE_BIN_DIR/wine")
 VD_SIZE=$(aegnux_virtual_desktop)
@@ -159,12 +209,26 @@ if [ -n "$VD_SIZE" ]; then
     echo "Launching in a Wine virtual desktop ($VD_SIZE); AEGNUX_VIRTUAL_DESKTOP=0 turns this off"
     command_line+=(explorer "/desktop=AfterEffects,$VD_SIZE")
 fi
+# While it starts, After Effects goes before other applications (not before the desktop itself). It gets a systemd scope of
+# its own for that; without one it starts as before. The slice is named, or systemd nests the scope in one more slice
+# and the weight has nothing to compete with.
+scope=
+if [ "${AEGNUX_START_BOOST:-1}" = 1 ] && command -v busctl > /dev/null 2>&1; then scope="app-nuxfx-$$.scope"; fi
 (
+    if [ -n "$scope" ]; then
+        timeout 2 busctl --user --quiet call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
+            StartTransientUnit 'ssa(sv)a(sa(sv))' "$scope" fail 6 PIDs au 1 "$BASHPID" Description s "After Effects" Slice s app.slice \
+            CollectMode s inactive-or-failed CPUWeight t 10000 IOWeight t 10000 0 > /dev/null 2>&1
+    fi
     if [ -n "${ae_lock:-}" ]; then exec {ae_lock}<&-; fi
     if [ -n "${plugin_lock:-}" ]; then exec {plugin_lock}>&-; fi
     exec "${command_line[@]}" AfterFX.exe "$@"
 ) > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
 editor=$!
+if [ -n "$native" ]; then
+    "$native" --settle "$$" "${scope:--}" "${startup_pages[@]}" > /dev/null 2>&1 < /dev/null &
+    settle=$!
+fi
 if [ -n "$native" ] && [ "${AEGNUX_THREAD_HINTS:-1}" = 1 ] &&
         [ "$SECS" = 0 ] && [ -z "$VD_SIZE" ]; then
     "$native" --watch "$$" "$editor" > "$LOGD/threads.log" 2>&1 < /dev/null &
@@ -174,6 +238,12 @@ wait "$editor"
 rc=$?
 editor=
 echo "rc=$rc" > "$LOGD/rc"
+# Copy the modules that this session had to read. After Effects has closed; this ends by itself.
+if [ -n "${AEGNUX_IMAGE_DIR:-}" ] && [ -s "$AEGNUX_IMAGE_DIR/wanted" ] && [ -x "$AEGNUX_HOME/lib/nuxfx-images" ]; then
+    # A new start need not wait for this.
+    if [ -n "${ae_lock:-}" ]; then flock -u "$ae_lock"; fi
+    "$AEGNUX_HOME/lib/nuxfx-images" "$AEGNUX_IMAGE_DIR" "${AEGNUX_IMAGE_CACHE_MB:-6144}" > "$LOGD/images.log" 2>&1
+fi
 if ! aegnux_shared || [ "$rc" = 124 ]; then "$HERE/stop_ae.sh" > /dev/null 2>&1; fi
 echo "log directory: $LOGD (rc=$rc; 124 means the time limit ended)"
 exit "$rc"
