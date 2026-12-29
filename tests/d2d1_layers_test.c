@@ -9,6 +9,7 @@
 #include <string.h>
 #include <d3d11.h>
 #include <d2d1_1.h>
+#include <dwrite.h>
 
 enum { SIDE = 128 };
 static ID2D1Factory1 *factory;
@@ -247,7 +248,7 @@ static void late(void)
     check(ID2D1PathGeometry1_GetBounds(p, NULL, &r) == S_OK && r.left == 20 && r.right == 100 && r.top == 40 && r.bottom == 100, "GetBounds");
     ID2D1PathGeometry1_Release(p);
     p = wave(200, D2D1_FIGURE_END_CLOSED);
-    check(ID2D1PathGeometry1_GetSegmentCount(p, &n) == S_OK && n == 203, "GetSegmentCount");
+    check(ID2D1PathGeometry1_GetSegmentCount(p, &n) == S_OK && n > 8 && n <= 203, "GetSegmentCount");
     ID2D1PathGeometry1_Release(p);
     p = wave(200, D2D1_FIGURE_END_CLOSED);
     HRESULT hr = ID2D1PathGeometry1_ComputeArea(p, NULL, 0.25f, &area);
@@ -364,6 +365,134 @@ static void smooth(void)
         ID2D1PathGeometry1_Release(p);
     }
 }
+// Corners of lines that nearly go back: they end after 10 times half of the width, here 20 pixels.
+static void sharp(void)
+{
+    static const char *const names[3] = {"a sharp corner ends in time", "a sharp corner of a closed line ends in time", "a sharp corner at a curve ends in time"};
+    for (int i = 0; i < 3; i++) {
+        ID2D1PathGeometry *path;
+        ID2D1GeometrySink *sink;
+        D2D1_QUADRATIC_BEZIER_SEGMENT q = {at(40, 65.5f), at(10, 67)};
+        ID2D1Factory1_CreatePathGeometry(factory, (ID2D1PathGeometry1 **)&path);
+        ID2D1PathGeometry_Open(path, &sink);
+        ID2D1GeometrySink_BeginFigure(sink, at(10, 64), D2D1_FIGURE_BEGIN_HOLLOW);
+        ID2D1GeometrySink_AddLine(sink, at(70, 64));
+        if (i == 2) ID2D1GeometrySink_AddQuadraticBezier(sink, &q);
+        else ID2D1GeometrySink_AddLine(sink, at(10, 66));
+        ID2D1GeometrySink_EndFigure(sink, i == 1 ? D2D1_FIGURE_END_CLOSED : D2D1_FIGURE_END_OPEN);
+        ID2D1GeometrySink_Close(sink);
+        ID2D1GeometrySink_Release(sink);
+        begin();
+        ID2D1DeviceContext_DrawGeometry(dc, (ID2D1Geometry *)path, (ID2D1Brush *)white, 4, NULL);
+        end("sharp");
+        ID2D1PathGeometry_Release(path);
+        int beyond = 0, tip = 0;
+        for (int y = 0; y < SIDE; y++) {
+            for (int x = 94; x < SIDE; x++) beyond += green(x, y) > 0;
+            tip += green(73, y) > 128;
+        }
+        check(!beyond && tip, names[i]);
+    }
+}
+// The state of Direct3D is that of its user whenever the user looks, also between two drawings.
+static void state(ID3D11Device *d3d)
+{
+    ID3D11DeviceContext *c;
+    D3D11_VIEWPORT mine = {3, 5, 70, 80, 0, 1}, now;
+    ID3D11RenderTargetView *view = NULL;
+    ID3D11BlendState *blend, *other;
+    D3D11_BLEND_DESC desc = {.RenderTarget[0] = {.RenderTargetWriteMask = 7}};
+    FLOAT factor[4] = {.25f, .5f, .75f, 1}, factor_now[4];
+    UINT mask, n;
+    int right = 1;
+    ID3D11Device_GetImmediateContext(d3d, &c);
+    ID3D11Device_CreateBlendState(d3d, &desc, &blend);
+    ID3D11DeviceContext_RSSetViewports(c, 1, &mine);
+    ID3D11DeviceContext_OMSetBlendState(c, blend, factor, 0x1234);
+    begin();
+    for (int i = 0; i < 6; i++) {
+        fill(box(10 + 10 * (float)i, 10, 15 + 10 * (float)i, 60), white);
+        if (i == 2 || i == 5) {                         // after two and after three drawings in a row
+            n = 1;
+            memset(&now, 0, sizeof(now));
+            ID3D11DeviceContext_RSGetViewports(c, &n, &now);
+            ID3D11DeviceContext_OMGetBlendState(c, &other, factor_now, &mask);
+            ID3D11DeviceContext_OMGetRenderTargets(c, 1, &view, NULL);
+            right &= n == 1 && now.TopLeftX == 3 && now.Width == 70 && now.Height == 80 && other == blend && mask == 0x1234 &&
+                factor_now[1] == .5f && !view;
+            if (other) ID3D11BlendState_Release(other);
+            mine.Width = 70;
+            ID3D11DeviceContext_RSSetViewports(c, 1, &mine);
+        }
+    }
+    end("state");
+    int drawn = 1;
+    for (int i = 0; i < 6; i++) drawn &= green(12 + 10 * i, 30) == 255 && green(17 + 10 * i, 30) == 0;
+    check(right, "Direct3D keeps the state of its user between drawings");
+    check(drawn, "drawings before and after the use of Direct3D");
+    n = 1;
+    ID3D11DeviceContext_RSGetViewports(c, &n, &now);
+    check(n == 1 && now.Width == 70, "the state after EndDraw");
+    ID3D11DeviceContext_ClearState(c);
+    ID3D11BlendState_Release(blend);
+    ID3D11DeviceContext_Release(c);
+}
+// Text: the same one twice, another one, and the same at another place.
+static void text(void)
+{
+    static const GUID iid = {0xb859ee5a, 0xd838, 0x4b5b, {0xa2, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48}};     // IDWriteFactory
+    IDWriteFactory *dwrite;
+    IDWriteTextFormat *format;
+    static unsigned char first[SIDE][SIDE];
+    int lit = 0;
+    if (FAILED(DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED, &iid, (IUnknown **)&dwrite)) ||
+            FAILED(IDWriteFactory_CreateTextFormat(dwrite, L"Tahoma", NULL, DWRITE_FONT_WEIGHT_NORMAL, DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL, 20, L"en-us", &format))) {
+        check(0, "DirectWrite");
+        return;
+    }
+    const WCHAR *const words[4] = {L"Playback", L"Playback", L"Playbock", L"Playback"};
+    int as_first[4];
+    for (int i = 0; i < 4; i++) {
+        D2D1_RECT_F r = box(i == 3 ? 15 : 10, 20, SIDE, 60);
+        begin();
+        ID2D1DeviceContext_DrawText(dc, words[i], 8, format, &r, (ID2D1Brush *)white, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+        end("text");
+        as_first[i] = 1;
+        for (int y = 0; y < SIDE; y++)
+            for (int x = 0; x < SIDE - 5; x++) {
+                if (!i) { first[y][x] = (unsigned char)green(x, y); lit += first[y][x] > 128; }
+                else if (i < 3) as_first[i] &= first[y][x] == green(x, y);
+                else as_first[i] &= first[y][x] == green(x + 5, y);
+            }
+    }
+    if (!lit) printf("note no letters: the prefix has no font\n");
+    else {
+        check(as_first[1], "the same text again");
+        check(!as_first[2], "another text");
+        check(as_first[3], "the same text at another place");
+    }
+    // The longest text that is kept, turned: with a matrix, and twice
+    static const WCHAR full[] = L"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl";
+    D2D1_MATRIX_3X2_F turned = {{{.2f, .05f, -.05f, .2f, 10, 20}}}, plain = {{{1, 0, 0, 1, 0, 0}}};
+    int same = 1;
+    for (int i = 0; i < 2; i++) {
+        D2D1_RECT_F r = box(0, 0, 4000, 60);
+        begin();
+        ID2D1DeviceContext_SetTransform(dc, &turned);
+        ID2D1DeviceContext_DrawText(dc, full, 64, format, &r, (ID2D1Brush *)white, D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
+        ID2D1DeviceContext_SetTransform(dc, &plain);
+        end("long text");
+        for (int y = 0; y < SIDE; y++)
+            for (int x = 0; x < SIDE; x++) {
+                if (!i) first[y][x] = (unsigned char)green(x, y);
+                else same &= first[y][x] == green(x, y);
+            }
+    }
+    check(same, "a long turned text again");
+    IDWriteTextFormat_Release(format);
+    IDWriteFactory_Release(dwrite);
+}
 static void speed(void)
 {
     LARGE_INTEGER a, b, f;
@@ -409,6 +538,9 @@ int main(void)
     late();
     ends();
     smooth();
+    sharp();
+    state(d3d);
+    text();
     speed();
     printf("%s\n", failed ? "FAILED" : "PASSED");
     return failed != 0;

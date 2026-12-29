@@ -120,6 +120,13 @@ menu_text="$AEGNUX_HOME/lib/nuxfx_menu.so"
 if [ "${AEGNUX_MENU_TEXT:-1}" = 1 ] && [ -f "$menu_text" ] && [[ "$menu_text" != *[[:space:]:]* ]]; then
     preload+=("$menu_text")
 fi
+
+# Direct2D reads its brushes back from the constant buffers it writes. In memory of the graphics card that takes about
+# 3 ms for each step of the time indicator; in ordinary memory it takes none that shows. A setting of yours stays.
+case "${DXVK_CONFIG:-}" in
+    *cachedDynamicResources*) ;;
+    *) export DXVK_CONFIG="${DXVK_CONFIG:+$DXVK_CONFIG;}d3d11.cachedDynamicResources = c" ;;
+esac
 # The first start after a boot reads the pages that an earlier one needed (scripts/tools/startup_pages.c).
 startup_pages=()
 if mkdir -p "$AEGNUX_HOME/cache"; then

@@ -14,14 +14,14 @@ if command -v clang > /dev/null; then
     clang --target=x86_64-w64-windows-gnu -fuse-ld=lld -O1 -Wall -Wno-ignored-attributes -Wno-pragma-pack -Wno-unknown-pragmas -nostdlib \
         -isystem "$WINE_BIN_DIR/../include/wine/msvcrt" -isystem "$WINE_BIN_DIR/../include/wine/windows" \
         -Wl,-e,mainCRTStartup -o "$T/test.exe" "$HERE/d2d1_layers_test.c" -x c - -x none \
-        "$LIB"/lib{d2d1,d3d11,dxguid,uuid,ucrtbase,kernel32,ntdll}.a "$LIB/libcompiler-rt.a" <<'C'
+        "$LIB"/lib{d2d1,d3d11,dwrite,dxguid,uuid,ucrtbase,kernel32,ntdll}.a "$LIB/libcompiler-rt.a" <<'C'
 int main(void);
 __declspec(dllimport) void exit(int);
 int _fltused;
 void mainCRTStartup(void) { exit(main()); }
 C
 else
-    x86_64-w64-mingw32-gcc -O1 -o "$T/test.exe" "$HERE/d2d1_layers_test.c" -ld2d1 -ld3d11 -ldxguid -luuid
+    x86_64-w64-mingw32-gcc -O1 -o "$T/test.exe" "$HERE/d2d1_layers_test.c" -ld2d1 -ld3d11 -ldwrite -ldxguid -luuid
 fi
 if [ "${1:-}" != --plain ]; then
     # The same steps as in After Effects' folder

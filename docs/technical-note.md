@@ -566,7 +566,7 @@ Motion paths also had a thin spike at their end. `d2d_geometry_outline_add_join(
 two segments have exactly the same direction, whether the line goes back or straight on. Straight on, the extension lies
 under the next segments and shows only where the line ends or bends soon after. The library sets the factor to 0 in the loaded
 copy, if it is the only constant of 25 and has one reader. Moving the points a little instead made Wine's `Close()` run
-for ever at After Effects' start. Wine still has no miter limit for sharp corners.
+for ever at After Effects' start. Sharp corners still had no miter limit; section 21 adds it.
 
 `AEGNUX_GL_DISPLAY=1` was tried again with these repairs: the frames of the Composition panel still stay black, so After
 Effects 27 keeps its software path there.
@@ -575,3 +575,44 @@ Effects 27 keeps its software path there.
 suits a light menu; in After Effects' dark ones the letters look doubled. `scripts/tools/menu_text.c` turns off the two
 jumps to the white text in the memory of After Effects' processes. The runner's file does not change, because PremiereNux
 may share it. When the code looks different, nothing happens.
+
+## 21. Less work for each picture, and an end for sharp corners (December 2026)
+
+A profile of After Effects' main thread between a motion of the time indicator and the last picture it causes showed
+three things that Wine's Direct2D does for every drawing, although nothing changed since the one before:
+
+- It swaps the whole state of Direct3D in and out with `SwapDeviceContextState()`. The library now leaves the state of
+  Direct2D in place between `BeginDraw()` and `EndDraw()`. Every other method of the Direct3D context that depends on the
+  state puts the one of its user back first, and so does `EndDraw()`. In one session 37498 of 38374 swaps were left out.
+- It asks DirectWrite for each text again, and FreeType draws the letters again. The results of texts with up to 64
+  letters are kept, 1024 at most.
+- It multiplies colours in a mapped constant buffer, which is slow to read in the memory of the graphics card.
+  `launch_ae.sh` sets DXVK's `d3d11.cachedDynamicResources = c`.
+
+After Effects also gives a motion path one point for each third of a pixel. Points that lie on the way between others
+are left out before Wine sees them. None is moved, and the line stays within 1/50000 of its size.
+
+Old and new library in turn, four videos, RTX 4060 Ti, other programs running (load 10 to 18), two runs each:
+
+| for each step of the time indicator | before | after |
+|---|---|---|
+| processor time of the main thread | 46.8 and 42.2 ms | 35.2 and 36.4 ms |
+| until all panels are drawn, median | 102 and 91 ms | 69 and 63 ms |
+| until the first picture, median | 10.3 and 17.5 ms | 15.1 and 14.0 ms |
+
+The time to the first picture did not change beyond the noise, and on a quiet machine neither did the second row.
+
+Wine's vertex shaders put no limit to the length of a corner, so two lines that nearly go back on each other ended in a
+spike across the panel. The library adds the limit to the text of these shaders when Wine compiles them: 10 times half
+of the width, the default of Direct2D. Direct2D cuts such a corner off there; here it still ends in a point. The points
+of the path stay as they are.
+
+Wine 11.23 and DXVK 3.2.1 were measured as well. DXVK 3.2.1 made no difference beyond the noise, Wine 11.23 a small one
+in a single run, so the versions stay.
+
+One start of an earlier build of this library, on a busy machine, stopped before the project opened: the main thread waited
+in DXVK for the lock of the memory allocator, which no living thread held. The cause is not known. That build could write
+8 bytes past a buffer for a text of 64 letters, which is repaired; nothing shows that this was the reason. The build
+of this section then started 52 times without a stop, 12 of them in turn with 12 starts of the release before, which did
+not stop either.
+If After Effects stops this way, `scripts/build_d2d1.sh --remove` goes back to Wine's own Direct2D.

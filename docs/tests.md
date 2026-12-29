@@ -5,7 +5,7 @@ Every test is a script in `tests/` (`run_*.sh`) with the C and GLSL sources it b
 
 ```sh
 tests/run_shader_cache_test.sh     # the interface shader cache gives the compiler's own results, also with a damaged file (After Effects is not started)
-tests/run_d2d1_layers_test.sh      # layers, outlines, groups and late fillings of Direct2D, read back as pixels (--plain: Wine's own, which fails; After Effects is not started)
+tests/run_d2d1_layers_test.sh      # layers, outlines, sharp corners, groups, late fillings, texts and the state of Direct3D with Direct2D, read back as pixels (--plain: Wine's own, which fails; After Effects is not started)
 tests/run_menu_text_test.sh        # disabled menu entries lose their white shadow, and other code stays as it is (neither Wine nor After Effects is started)
 tests/run_image_cache_test.sh      # the module cache maps the bytes of the module, also after changes and damage (neither Wine nor After Effects is started)
 tests/run_vk_startup_test.sh       # the Vulkan layer for faster panels, against a driver that the test plays (no graphics card needed)

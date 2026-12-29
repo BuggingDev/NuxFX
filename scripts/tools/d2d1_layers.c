@@ -15,10 +15,17 @@
 //                         After Effects turns the ones of its round corners by 90 degrees, so buttons looked like bones
 //   AddLine and the others  a line of no length between two arcs is left out: Wine gives its corners no limit, which
 //                         drew lines through the whole window at the ends of pill buttons
-//   (its outlines)        a line that goes straight on or back got a spike of 25 units, seen at the end of motion paths
+//   AddLines              After Effects gives a point for each third of a pixel of a motion path. The ones that lie on
+//                         the way between others are left out; none is moved
+//   (its outlines)        a line that goes straight on or back got a spike of 25 units, seen at the end of motion paths,
+//                         and sharp corners had no limit; they now end like those of Direct2D
 //   Close                 Wine divides the inside of a path into triangles here, which takes 12 ms for the 1000 points
 //                         of a motion path. After Effects puts this path into groups, several for each step of the
 //                         time ruler, and only draws their line. The work now waits until something needs the inside
+//   BeginDraw, EndDraw    between them Direct3D keeps the state of Direct2D from one drawing to the next. Wine swaps the
+//                         whole state in and out for each, hundreds of times for one picture. Whatever else uses the
+//                         context in between gets its own state back first
+//   (its texts)           what DirectWrite draws for a text is kept, because the same ones come with every picture
 //   CreateGeometryGroup, CreateTransformedGeometry
 //                         Wine up to 11.17 and later builds without the fix put the corners of a rounded rectangle
 //                         outside of it (left - radius); it is passed on as a path
@@ -90,21 +97,28 @@ enum { PREMULTIPLIED = 1, BITMAP_TARGET = 1, CLAMP = 0, NEAREST = 0, ALIASED = 1
 // Slots of the COM tables, in the order of d2d1.h, d2d1_1.h and d2d1_3.h.
 enum {
     QUERY = 0, ADDREF = 1, RELEASE = 2,
-    FACTORY_GROUP = 8, FACTORY_TRANSFORMED = 9, FACTORY_RECTANGLE = 5, FACTORY_PATH = 10,
+    FACTORY_GROUP = 8, FACTORY_TRANSFORMED = 9, FACTORY_RECTANGLE = 5, FACTORY_PATH = 10, FACTORY_SURFACE = 15,
     DEVICE_CONTEXT = 4,
     CTX_FILL_RECT = 17, CTX_FILL_GEOMETRY = 23, CTX_SET_TRANSFORM = 30, CTX_GET_TRANSFORM = 31, CTX_PUSH = 40, CTX_POP = 41,
-    CTX_FLUSH = 42, CTX_PUSH_CLIP = 45, CTX_POP_CLIP = 46, CTX_CLEAR = 47, CTX_PIXEL_FORMAT = 50, CTX_DPI = 52,
+    CTX_FLUSH = 42, CTX_PUSH_CLIP = 45, CTX_POP_CLIP = 46, CTX_CLEAR = 47, CTX_BEGIN = 48, CTX_END = 49, CTX_PIXEL_FORMAT = 50, CTX_DPI = 52,
     CTX_PIXEL_SIZE = 54, CTX_CREATE_BITMAP = 57, CTX_CREATE_BITMAP_BRUSH = 66, CTX_SET_TARGET = 74, CTX_GET_TARGET = 75,
     CTX_SET_BLEND = 78, CTX_GET_BLEND = 79, CTX_PUSH1 = 86, CTX_REALIZE_FILL = 92,
     BRUSH_SET_TRANSFORM = 5, BRUSH_GET_TRANSFORM = 7,
     GEOMETRY_GET = 17, TRANSFORMED_MATRIX = 18, GROUP_MODE = 17, GROUP_COUNT = 18, GROUP_SOURCES = 19, PATH_SLOTS = 22,
     SINK_BEGIN = 5, SINK_LINES = 6, SINK_BEZIERS = 7, SINK_END = 8, SINK_CLOSE = 9, SINK_LINE = 10, SINK_BEZIER = 11,
     SINK_QUADRATIC = 12, SINK_QUADRATICS = 13, SINK_ARC = 14,
+    SURFACE_DEVICE = 7, D3D_IMMEDIATE = 40, D3D_SWAP = 131, D3D_SLOTS1 = 134, D3D_SLOTS4 = 149,
+    DWRITE_ANALYSIS = 30,
 };
 #define SLOT(o, n) ((*(void ***)(o))[n])
 
 static const GUID iid_context = {0xe8f7fe7a, 0x191c, 0x466d, {0xad, 0x95, 0x97, 0x56, 0x78, 0xbd, 0xa9, 0x98}};
 static const GUID iid_context1 = {0xd37f57e4, 0x6908, 0x459f, {0xa1, 0x99, 0xe7, 0x2f, 0x24, 0xf7, 0x99, 0x87}};
+static const GUID iid_surface = {0xcafcb56c, 0x6ac3, 0x4889, {0xbf, 0x47, 0x9e, 0x23, 0xbb, 0xd2, 0x60, 0xec}};
+static const GUID iid_d3d_device = {0xdb6f6ddb, 0xac77, 0x4e88, {0x82, 0x53, 0x81, 0x9d, 0xf9, 0xbb, 0xf1, 0x40}};
+static const GUID iid_d3d_context1 = {0xbb2c6faa, 0xb5fb, 0x4082, {0x8e, 0x6b, 0x38, 0x8b, 0x8c, 0xfa, 0x90, 0xe1}};
+static const GUID iid_d3d_context4 = {0x917600da, 0xf58c, 0x4c33, {0x98, 0xd8, 0x3d, 0x15, 0xb3, 0x90, 0xfa, 0x24}};
+static const GUID iid_dwrite2 = {0x0439fc60, 0xca44, 0x4994, {0x8d, 0xee, 0x3a, 0x9a, 0xf7, 0xb7, 0x32, 0xec}};
 static const GUID iid_factory = {0x06152247, 0x6f50, 0x465a, {0x92, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07}};
 static const GUID iid_commands = {0xb4f34a19, 0x2383, 0x4d76, {0x94, 0xf6, 0xec, 0x34, 0x36, 0x57, 0xc3, 0xdc}};
 static const GUID iid_rectangle = {0x2cd906a2, 0x12e2, 0x11dc, {0x9f, 0xed, 0x00, 0x11, 0x43, 0xa0, 0x55, 0xf9}};
@@ -163,13 +177,18 @@ static void no_spikes(char *base)
     VirtualProtect(value, sizeof(*value), old, &old);
 }
 
+static void watch_imports(char *base);
+
 static void *wine_function(const char *name)
 {
     HANDLE l = atomic_load(&library);
     if (!l) {
         // Not the one of the prefix when this copy is missing: without its fixes After Effects 27 crashes.
         l = LoadLibraryW(u"nuxfx_d2d1.dll");
-        if (l) no_spikes(l);
+        if (l) {
+            no_spikes(l);
+            watch_imports(l);
+        }
         atomic_store(&library, l);
     }
     return l ? GetProcAddress(l, name) : NULL;
@@ -421,14 +440,15 @@ static HRESULT flush(void *c, uint64_t *tag1, uint64_t *tag2)
 
 static _Atomic(void *) wine_group, wine_transformed, wine_arc, wine_begin, wine_end, wine_line, wine_lines, wine_bezier,
     wine_beziers, wine_quadratic, wine_quadratics, wine_close, wine_fill, wine_realize,
-    wine_group_release;
+    wine_group_release, wine_begin_draw, wine_end_draw, wine_analysis,
+    wine_new_device, wine_compile;
 __attribute__((used)) _Atomic(void *) wine_path[PATH_SLOTS];
 
 // Turned by a multiple of 90 degrees, an ellipse is one that is not turned, with its radii exchanged or not.
 // The paths that are being made, and those whose Close() Wine has not seen yet. Wine joins the outlines of two
 // segments without a miter limit, so a line of rounding error between two arcs (the ends of a pill button) that points
 // backwards gets a corner as long as the window: hence the start and the last point.
-typedef struct { void *sink; point start, last; uint32_t segments; uint8_t open, wrong, waiting; } making;
+typedef struct { void *sink; point start, last; uint32_t segments; uint8_t open, wrong, waiting; point *lines; uint32_t count, room; } making;
 enum { MAKING = 256, MANY = 32 };
 static making paths[MAKING];
 static int paths_end;                                   // no entry in use from here on
@@ -447,6 +467,7 @@ static making *find(void *sink)
 static void forget(making *m)
 {
     if (m->waiting) atomic_fetch_sub(&waiting_paths, 1);
+    if (m->lines) HeapFree(GetProcessHeap(), 0, m->lines);
     *m = (making){0};
     while (paths_end && !paths[paths_end - 1].sink) paths_end--;
 }
@@ -465,9 +486,11 @@ __attribute__((used)) void nuxfx_finish(void *geometry)
     ReleaseSRWLockExclusive(&path_lock);
 }
 
+static void send_lines(void *sink);
 static HRESULT close_path(void *sink)
 {
     HRESULT hr;
+    send_lines(sink);
     // Wine makes paths of its own, for areas and groups, and looks into them right after this.
     int own = is_wine(__builtin_return_address(0)) && atomic_load(&grouping) != GetCurrentThreadId();
     AcquireSRWLockExclusive(&path_lock);
@@ -536,6 +559,96 @@ static int advance(void *sink, point *to)
     return moves;
 }
 
+// Leaves out the points of a long line that lie on the way between others: After Effects gives one for each third of a
+// pixel. No point moves; the line stays within 1/50000 of its size. from is the point before. Returns the new count.
+static float root(float v)
+{
+    __asm__("sqrtss %0, %0" : "+x"(v));
+    return v;
+}
+static uint32_t thin_out(point from, point *p, uint32_t count)
+{
+    float l = from.x, r = from.x, t = from.y, b = from.y;
+    for (uint32_t i = 0; i < count; i++) {
+        if (!(p[i].x - p[i].x == 0 && p[i].y - p[i].y == 0)) return count;      // not a number
+        l = p[i].x < l ? p[i].x : l;
+        r = p[i].x > r ? p[i].x : r;
+        t = p[i].y < t ? p[i].y : t;
+        b = p[i].y > b ? p[i].y : b;
+    }
+    float allowed = (r - l > b - t ? r - l : b - t) * 2e-5f, before = 0;
+    point low = {0, 0}, high = {0, 0};                  // the directions that pass all points since from
+    uint32_t kept = 0;
+    int narrow = 0;
+    for (uint32_t i = 0; i < count; i++) {
+        point d = {p[i].x - from.x, p[i].y - from.y};
+        float length = root(d.x * d.x + d.y * d.y);
+        if (i && (length < before || (narrow && (low.x * d.y - low.y * d.x < 0 || d.x * high.y - d.y * high.x < 0)))) {
+            from = p[i - 1];                            // kept <= i - 1, so nothing unread is overwritten
+            p[kept++] = from;
+            d = (point){p[i].x - from.x, p[i].y - from.y};
+            length = root(d.x * d.x + d.y * d.y);
+            narrow = 0;
+        }
+        before = length;
+        if (length <= allowed) continue;
+        float s = allowed / length;
+        point one = {d.x + d.y * s, d.y - d.x * s}, two = {d.x - d.y * s, d.y + d.x * s};
+        if (!narrow || low.x * one.y - low.y * one.x > 0) low = one;
+        if (!narrow || high.x * two.y - high.y * two.x < 0) high = two;
+        narrow = 1;
+    }
+    if (count) p[kept++] = p[count - 1];
+    return kept;
+}
+
+// Lines are collected until the figure ends or goes on with a curve, and reach Wine together.
+static void send_lines(void *sink)
+{
+    AcquireSRWLockExclusive(&path_lock);
+    making *m = find(sink);
+    point *p = m ? m->lines : NULL;
+    uint32_t count = 0;
+    if (p) {
+        if (m->count >= 2 * MANY) m->count = thin_out(m->last, p, m->count);
+        for (uint32_t i = 0; i < m->count; i++) {
+            if (same(m->start, p[i])) p[i] = m->start;
+            m->segments++;
+            if (same(m->last, p[i])) continue;
+            m->last = p[count++] = p[i];
+        }
+        m->lines = NULL;
+        m->count = m->room = 0;
+    }
+    ReleaseSRWLockExclusive(&path_lock);
+    if (count) ((void (*)(void *, const point *, uint32_t))atomic_load(&wine_lines))(sink, p, count);
+    if (p) HeapFree(GetProcessHeap(), 0, p);
+}
+static int collect(void *sink, const point *p, uint32_t count)
+{
+    int done = 0;
+    AcquireSRWLockExclusive(&path_lock);
+    making *m = find(sink);
+    if (m && m->open && count < 1u << 24) {
+        if (m->count + count > m->room) {
+            uint32_t room = (m->count + count) * 2 + 16;
+            point *more = HeapAlloc(GetProcessHeap(), 0, room * sizeof(*more));
+            if (more && m->count) memcpy(more, m->lines, m->count * sizeof(*more));
+            if (more && m->lines) HeapFree(GetProcessHeap(), 0, m->lines);
+            if (more) {
+                m->lines = more;
+                m->room = room;
+            }
+        }
+        if (m->count + count <= m->room) {
+            for (uint32_t i = 0; i < count; i++) m->lines[m->count++] = p[i];
+            done = 1;
+        }
+    }
+    ReleaseSRWLockExclusive(&path_lock);
+    return done;
+}
+
 static void begin_figure(void *sink, point start, uint32_t kind)
 {
     AcquireSRWLockExclusive(&path_lock);
@@ -561,6 +674,7 @@ static void begin_figure(void *sink, point start, uint32_t kind)
 }
 static void end_figure(void *sink, uint32_t end)
 {
+    send_lines(sink);
     AcquireSRWLockExclusive(&path_lock);
     making *m = find(sink);
     if (m) {
@@ -572,6 +686,8 @@ static void end_figure(void *sink, uint32_t end)
 }
 static void add_lines(void *sink, const point *p, uint32_t count)
 {
+    if (collect(sink, p, count)) return;
+    send_lines(sink);
     for (uint32_t i = 0; i < count; i++) {
         point to = p[i];
         if (advance(sink, &to)) ((void (*)(void *, const point *, uint32_t))atomic_load(&wine_lines))(sink, &to, 1);
@@ -580,6 +696,7 @@ static void add_lines(void *sink, const point *p, uint32_t count)
 static void add_line(void *sink, point p) { add_lines(sink, &p, 1); }
 static void add_beziers(void *sink, const bezier *b, uint32_t count)
 {
+    send_lines(sink);
     for (uint32_t i = 0; i < count; i++) {
         bezier one = b[i];
         advance(sink, &one.p3);
@@ -589,6 +706,7 @@ static void add_beziers(void *sink, const bezier *b, uint32_t count)
 static void add_bezier(void *sink, const bezier *b) { add_beziers(sink, b, 1); }
 static void add_quadratics(void *sink, const quadratic *q, uint32_t count)
 {
+    send_lines(sink);
     for (uint32_t i = 0; i < count; i++) {
         quadratic one = q[i];
         advance(sink, &one.p2);
@@ -599,6 +717,7 @@ static void add_quadratic(void *sink, const quadratic *q) { add_quadratics(sink,
 
 static void add_arc(void *sink, const arc *given)
 {
+    send_lines(sink);
     arc a = *given;
     int quarters = a.angle > -1e4f && a.angle < 1e4f ? (int)(a.angle / 90) : 0;
     float rest = a.angle - (float)quarters * 90;
@@ -755,12 +874,315 @@ static HRESULT create_group(void *factory, uint32_t mode, void **geometries, uin
 
 // ---- Finding the tables ----
 
+// ---- The state of Direct3D between two drawings of Direct2D ----
+//
+// Wine brackets each drawing with SwapDeviceContextState(): its own state in, the one before out again. DXVK copies
+// some 24 KB and counts references for each of them. The way back now waits. When the next drawing of Direct2D comes,
+// both are left out; when any other method comes that uses or changes the state, the way back happens first. EndDraw()
+// leaves nothing waiting.
+typedef struct { void *context, *active, *previous; uint32_t thread; } bracket;
+static bracket brackets[16];
+static SRWLOCK state_lock;
+static atomic_int drawing, d3d_hooked;
+__attribute__((used)) atomic_int nuxfx_held;            // brackets with a way back that waits
+__attribute__((used)) _Atomic(void *) nuxfx_d3d[D3D_SLOTS4];
+
+typedef void swap_function(void *, void *, void **);
+static swap_function *d3d_swap(void) { return (swap_function *)atomic_load(&nuxfx_d3d[D3D_SWAP]); }
+
+static bracket *bracket_of(void *context, int make)
+{
+    bracket *unused = NULL;
+    for (int i = 0; i < 16; i++) {
+        if (brackets[i].context == context) return &brackets[i];
+        if (!unused && !brackets[i].previous) unused = &brackets[i];
+    }
+    if (!make || !unused) return NULL;
+    *unused = (bracket){.context = context};
+    return unused;
+}
+static void *take(bracket *b)
+{
+    void *previous = b->previous;
+    b->previous = NULL;
+    atomic_fetch_sub(&nuxfx_held, 1);
+    return previous;
+}
+static void go_back(void *context, void *previous)
+{
+    d3d_swap()(context, previous, NULL);
+    release(previous);
+}
+__attribute__((used)) void nuxfx_restore(void *context)
+{
+    AcquireSRWLockExclusive(&state_lock);
+    bracket *b = bracket_of(context, 0);
+    void *previous = b && b->previous ? take(b) : NULL;
+    ReleaseSRWLockExclusive(&state_lock);
+    if (previous) go_back(context, previous);
+}
+static void restore_thread(void)
+{
+    uint32_t thread = GetCurrentThreadId();
+    for (int i = 0; i < 16 && atomic_load(&nuxfx_held); i++) {
+        void *previous = NULL, *context = NULL;
+        AcquireSRWLockExclusive(&state_lock);
+        if (brackets[i].previous && brackets[i].thread == thread) {
+            context = brackets[i].context;
+            previous = take(&brackets[i]);
+        }
+        ReleaseSRWLockExclusive(&state_lock);
+        if (previous) go_back(context, previous);
+    }
+}
+
+static void swap_state(void *context, void *state, void **out)
+{
+    int wine = state && is_wine(__builtin_return_address(0));
+    void *previous = NULL;
+    AcquireSRWLockExclusive(&state_lock);
+    bracket *b = bracket_of(context, wine && out);
+    if (wine && !out && b && b->active && !b->previous && atomic_load(&drawing) > 0) {      // out: wait
+        ((uint32_t (*)(void *))SLOT(state, ADDREF))(state);
+        b->previous = state;
+        b->thread = GetCurrentThreadId();
+        atomic_fetch_add(&nuxfx_held, 1);
+        ReleaseSRWLockExclusive(&state_lock);
+        return;
+    }
+    if (b && b->previous) previous = take(b);
+    int there = previous && wine && out && b->active == state;
+    if (b) b->active = wine && out ? state : NULL;
+    ReleaseSRWLockExclusive(&state_lock);
+    if (there) {                                                                            // in again: nothing to do
+        *out = previous;
+    } else if (previous && wine && out) {                                                   // another Direct2D context
+        void *last = NULL;
+        d3d_swap()(context, state, &last);
+        release(last);
+        *out = previous;
+    } else {
+        if (previous) go_back(context, previous);
+        d3d_swap()(context, state, out);
+    }
+}
+
+// One entry of 32 bytes for each method of ID3D11DeviceContext4, all with other parameters.
+extern const char nuxfx_d3d_entries[];
+__asm__(".text\n.balign 32\n.globl nuxfx_d3d_entries\nnuxfx_d3d_entries:\n"
+        ".set nuxfx_slot, 0\n.rept 149\n.balign 32\n"
+        "cmpl $0, nuxfx_held(%rip)\njne 1f\njmpq *nuxfx_d3d+8*nuxfx_slot(%rip)\n"
+        "1: movl $nuxfx_slot, %eax\njmp nuxfx_d3d_slow\n"
+        ".set nuxfx_slot, nuxfx_slot+1\n.endr\n"
+        "nuxfx_d3d_slow:\nsubq $0x88, %rsp\nmovq %rcx, 0x20(%rsp)\nmovq %rdx, 0x28(%rsp)\nmovq %r8, 0x30(%rsp)\nmovq %r9, 0x38(%rsp)\n"
+        "movups %xmm1, 0x40(%rsp)\nmovups %xmm2, 0x50(%rsp)\nmovups %xmm3, 0x60(%rsp)\nmovq %rax, 0x70(%rsp)\ncall nuxfx_restore\n"
+        "movq 0x20(%rsp), %rcx\nmovq 0x28(%rsp), %rdx\nmovq 0x30(%rsp), %r8\nmovq 0x38(%rsp), %r9\n"
+        "movups 0x40(%rsp), %xmm1\nmovups 0x50(%rsp), %xmm2\nmovups 0x60(%rsp), %xmm3\nmovq 0x70(%rsp), %rax\naddq $0x88, %rsp\n"
+        "leaq nuxfx_d3d(%rip), %r11\njmpq *(%r11,%rax,8)\n");
+
+// object: the device or the surface that Direct2D is made for. All contexts of it and of others share one table.
+static void hook_state(void *object)
+{
+    void *device, *surface, *context = NULL, *one = NULL, *four = NULL;
+    if (!object || atomic_load(&d3d_hooked)) return;
+    if (!(device = query(object, &iid_d3d_device)) && (surface = query(object, &iid_surface))) {
+        ((HRESULT (*)(void *, const GUID *, void **))SLOT(surface, SURFACE_DEVICE))(surface, &iid_d3d_device, &device);
+        release(surface);
+    }
+    if (!device) return;
+    ((void (*)(void *, void **))SLOT(device, D3D_IMMEDIATE))(device, &context);
+    if (context) one = query(context, &iid_d3d_context1);
+    if (context) four = query(context, &iid_d3d_context4);
+    AcquireSRWLockExclusive(&lock);
+    if (one && !atomic_load(&d3d_hooked) && (!four || four == one)) {
+        void **table = *(void ***)one;
+        for (int i = 7; i < (four ? D3D_SLOTS4 : D3D_SLOTS1); i++) {
+            // Map, Unmap, Begin, End, GetData, Flush, GetType and GetContextFlags do not look at the state.
+            if (i == 14 || i == 15 || (i >= 27 && i <= 29) || (i >= 111 && i <= 113) || i == D3D_SWAP) continue;
+            hook(table, i, (void *)(nuxfx_d3d_entries + 32 * i), &nuxfx_d3d[i]);
+        }
+        hook(table, D3D_SWAP, (void *)swap_state, &nuxfx_d3d[D3D_SWAP]);        // last: nothing waits without the others
+        atomic_store(&d3d_hooked, 1);
+    }
+    ReleaseSRWLockExclusive(&lock);
+    release(four);
+    release(one);
+    release(context);
+    release(device);
+}
+
+// Wine makes the device for windows and WIC bitmaps itself, and does not give it away. Its call goes through here.
+static HRESULT new_device(void *adapter, uint32_t type, HANDLE software, uint32_t flags, uint32_t level, uint32_t version, void **device)
+{
+    HRESULT hr = ((HRESULT (*)(void *, uint32_t, HANDLE, uint32_t, uint32_t, uint32_t, void **))atomic_load(&wine_new_device))(
+        adapter, type, software, flags, level, version, device);
+    if (hr >= 0 && device && *device) hook_state(*device);
+    return hr;
+}
+// Wine puts no limit to the length of a sharp corner: two lines that nearly go back on each other end in a spike across the
+// panel. Direct2D stops at 10 times half of the width. The corners are made in Wine's vertex shaders; their text gets the
+// limit. The text stays as it is when the line is not in it.
+static HRESULT compile(const char *text, size_t size, const char *name, void *defines, void *include, const char *entry,
+        const char *target, uint32_t flags, uint32_t effects, void **code, void **errors)
+{
+    static const char corner[] = "l = -dot(v_p, q_next) / (1.0f + dot(q_prev, q_next));";
+    static const char limited[] = "l = clamp(-dot(v_p, q_next) / (1.0f + dot(q_prev, q_next)), -9.95f, 9.95f);";
+    HRESULT (*next)(const char *, size_t, const char *, void *, void *, const char *, const char *, uint32_t, uint32_t, void **, void **) =
+        atomic_load(&wine_compile);
+    const size_t length = sizeof(corner) - 1, more = sizeof(limited) - 1;
+    for (size_t i = 0; text && i + length <= size; i++) {
+        size_t k = 0;
+        while (k < length && text[i + k] == corner[k]) k++;
+        if (k < length) continue;
+        char *copy = HeapAlloc(GetProcessHeap(), 0, size - length + more);
+        if (!copy) break;
+        memcpy(copy, text, i);
+        memcpy(copy + i, limited, more);
+        memcpy(copy + i + more, text + i + length, size - i - length);
+        HRESULT hr = next(copy, size - length + more, name, defines, include, entry, target, flags, effects, code, errors);
+        HeapFree(GetProcessHeap(), 0, copy);
+        return hr;
+    }
+    return next(text, size, name, defines, include, entry, target, flags, effects, code, errors);
+}
+static int equal(const char *a, const char *b)
+{
+    while (*a && *a == *b) a++, b++;
+    return *a == *b;
+}
+static void watch_imports(char *base)
+{
+    const char *header = base + *(const int32_t *)(base + 0x3c);
+    uint32_t imports = *(const uint32_t *)(header + 24 + 112 + 8);
+    if (!imports) return;
+    for (const uint32_t *library = (const uint32_t *)(base + imports); library[3]; library += 5) {
+        const uint64_t *names = (const uint64_t *)(base + (library[0] ? library[0] : library[4]));
+        void **functions = (void **)(base + library[4]);
+        for (int i = 0; library[0] && names[i]; i++) {
+            if (names[i] >> 63) continue;                           // by number
+            if (equal(base + names[i] + 2, "D3D10CreateDevice1")) hook(functions, i, (void *)new_device, &wine_new_device);
+            if (equal(base + names[i] + 2, "D3DCompile")) hook(functions, i, (void *)compile, &wine_compile);
+        }
+    }
+}
+
+static void begin_draw(void *c)
+{
+    atomic_fetch_add(&drawing, 1);
+    ((void (*)(void *))atomic_load(&wine_begin_draw))(c);
+}
+static HRESULT end_draw(void *c, uint64_t *tag1, uint64_t *tag2)
+{
+    if (atomic_fetch_sub(&drawing, 1) <= 0) atomic_store(&drawing, 0);
+    restore_thread();
+    HRESULT hr = ((HRESULT (*)(void *, uint64_t *, uint64_t *))atomic_load(&wine_end_draw))(c, tag1, tag2);
+    restore_thread();
+    return hr;
+}
+
+// ---- Texts that were drawn before ----
+//
+// Wine asks DirectWrite for each text of each picture anew, and FreeType draws all its letters again. An analysis never
+// changes after its creation and keeps the drawn letters, so the same text at the same place gets the one from before.
+typedef struct {
+    void *face;
+    float em;
+    uint32_t count;
+    const uint16_t *indices;
+    const float *advances;
+    const point *offsets;
+    int32_t sideways;
+    uint32_t level;
+} glyph_run;
+typedef HRESULT analysis_function(void *, const glyph_run *, const matrix *, uint32_t, uint32_t, uint32_t, uint32_t, float, float, void **);
+enum { TEXTS = 512, LETTERS = 64 };
+static struct { uint64_t hash; void *analysis; uint8_t *key; uint32_t size, used; } texts[TEXTS][2];
+static uint32_t text_clock;
+static SRWLOCK text_lock;
+
+static uint32_t put(uint8_t *key, uint32_t at, const void *from, uint32_t size)
+{
+    memcpy(key + at, from, size);
+    return at + size;
+}
+static HRESULT analysis(void *factory, const glyph_run *run, const matrix *m, uint32_t rendering, uint32_t measuring, uint32_t fit,
+    uint32_t smoothing, float x, float y, void **out)
+{
+    analysis_function *create = (analysis_function *)atomic_load(&wine_analysis);
+    if (!run || !out || !run->face || !run->indices || run->count > LETTERS || !is_wine(__builtin_return_address(0)))
+        return create(factory, run, m, rendering, measuring, fit, smoothing, x, y, out);
+    // The thread is part of the key: an analysis draws its letters when they are first needed, without a lock.
+    uint32_t numbers[10] = {GetCurrentThreadId(), run->count, (uint32_t)run->sideways, run->level, rendering, measuring, fit, smoothing,
+        (uint32_t)(m != NULL) | (uint32_t)(run->advances != NULL) << 1 | (uint32_t)(run->offsets != NULL) << 2, 0};
+    float places[3] = {run->em, x, y};
+    uint8_t key[8 + sizeof(numbers) + 8 + sizeof(*m) + LETTERS * (2 + 4 + 8)];
+    uint32_t size = put(key, 0, &run->face, 8);
+    memcpy(&numbers[9], &places[0], 4);
+    size = put(key, size, numbers, sizeof(numbers));
+    size = put(key, size, &places[1], 8);
+    if (m) size = put(key, size, m, sizeof(*m));
+    size = put(key, size, run->indices, run->count * 2);
+    if (run->advances) size = put(key, size, run->advances, run->count * 4);
+    if (run->offsets) size = put(key, size, run->offsets, run->count * 8);
+    uint64_t hash = 14695981039346656037ull;
+    for (uint32_t i = 0; i < size; i++) hash = (hash ^ key[i]) * 1099511628211ull;
+    uint32_t set = (uint32_t)(hash >> 32) % TEXTS;
+    AcquireSRWLockExclusive(&text_lock);
+    for (int i = 0; i < 2; i++) {
+        if (texts[set][i].hash != hash || texts[set][i].size != size || !texts[set][i].analysis) continue;
+        uint32_t k = 0;
+        while (k < size && texts[set][i].key[k] == key[k]) k++;
+        if (k < size) continue;
+        *out = texts[set][i].analysis;
+        ((uint32_t (*)(void *))SLOT(*out, ADDREF))(*out);
+        texts[set][i].used = ++text_clock;
+        ReleaseSRWLockExclusive(&text_lock);
+        return 0;
+    }
+    ReleaseSRWLockExclusive(&text_lock);
+    HRESULT hr = create(factory, run, m, rendering, measuring, fit, smoothing, x, y, out);
+    if (hr < 0 || !*out) return hr;
+    uint8_t *own = HeapAlloc(GetProcessHeap(), 0, size);
+    if (!own) return hr;
+    memcpy(own, key, size);
+    ((uint32_t (*)(void *))SLOT(*out, ADDREF))(*out);
+    AcquireSRWLockExclusive(&text_lock);
+    int i = texts[set][1].used < texts[set][0].used;
+    void *old = texts[set][i].analysis, *old_key = texts[set][i].key;
+    texts[set][i].hash = hash;
+    texts[set][i].analysis = *out;                      // it keeps the font face, whose address is in the key
+    texts[set][i].key = own;
+    texts[set][i].size = size;
+    texts[set][i].used = ++text_clock;
+    ReleaseSRWLockExclusive(&text_lock);
+    release(old);
+    if (old_key) HeapFree(GetProcessHeap(), 0, old_key);
+    return hr;
+}
+static void hook_texts(void)
+{
+    static atomic_int done;
+    if (atomic_exchange(&done, 1)) return;
+    HANDLE dwrite = LoadLibraryW(u"dwrite.dll");
+    HRESULT (*create)(uint32_t, const GUID *, void **) = dwrite ? GetProcAddress(dwrite, "DWriteCreateFactory") : NULL;
+    void *factory = NULL;                               // the shared one, which Wine's Direct2D uses as well
+    if (create && create(0, &iid_dwrite2, &factory) >= 0 && factory) {
+        AcquireSRWLockExclusive(&lock);
+        hook(*(void ***)factory, DWRITE_ANALYSIS, (void *)analysis, &wine_analysis);
+        ReleaseSRWLockExclusive(&lock);
+    }
+    release(factory);
+}
+
 static void hook_context(void *object)
 {
     void *c = query(object, &iid_context);
     if (!c) return;
     void **table = *(void ***)c;
+    hook_texts();
     AcquireSRWLockExclusive(&lock);
+    hook(table, CTX_BEGIN, begin_draw, &wine_begin_draw);
+    hook(table, CTX_END, end_draw, &wine_end_draw);
     hook(table, CTX_PUSH, push_layer, &wine_push);
     hook(table, CTX_PUSH1, push_layer1, &wine_push1);
     hook(table, CTX_POP, pop_layer, &wine_pop);
@@ -793,18 +1215,23 @@ static const struct { uint8_t slot, device; } makers[MAKERS] = {
 };
 static _Atomic(void *) wine_make[MAKERS];
 
-static HRESULT made(int i, HRESULT hr, void **out)
+static HRESULT made(int i, void *made_for, HRESULT hr, void **out)
 {
     if (hr >= 0 && out && *out) {
-        if (makers[i].device) hook_device(*out);
-        else hook_context(*out);
+        if (makers[i].device) {
+            hook_device(*out);
+            hook_state(made_for);
+        } else {
+            hook_context(*out);
+            if (makers[i].slot == FACTORY_SURFACE) hook_state(made_for);
+        }
     }
     return hr;
 }
 #define MAKE2(i) static HRESULT make##i(void *f, void *a, void **out) \
-    { return made(i, ((HRESULT (*)(void *, void *, void **))atomic_load(&wine_make[i]))(f, a, out), out); }
+    { return made(i, a, ((HRESULT (*)(void *, void *, void **))atomic_load(&wine_make[i]))(f, a, out), out); }
 #define MAKE3(i) static HRESULT make##i(void *f, void *a, void *b, void **out) \
-    { return made(i, ((HRESULT (*)(void *, void *, void *, void **))atomic_load(&wine_make[i]))(f, a, b, out), out); }
+    { return made(i, a, ((HRESULT (*)(void *, void *, void *, void **))atomic_load(&wine_make[i]))(f, a, b, out), out); }
 MAKE3(0) MAKE3(1) MAKE3(2) MAKE2(3) MAKE2(4) MAKE2(5) MAKE2(6) MAKE2(7) MAKE2(8) MAKE2(9) MAKE2(10)
 
 // The table of the sinks: from the one of a path that is thrown away again.
@@ -873,6 +1300,7 @@ EXPORT HRESULT D2D1CreateDevice(void *dxgi, const void *properties, void **devic
         if (factory) hook_factory(factory);
         release(factory);
         hook_device(*device);
+        hook_state(dxgi);
     }
     return hr;
 }
@@ -882,6 +1310,7 @@ EXPORT HRESULT D2D1CreateDeviceContext(void *surface, const void *properties, vo
     if (!create) return (HRESULT)0x80004005;
     HRESULT hr = create(surface, properties, context);
     if (hr >= 0 && context && *context) {
+        hook_state(surface);
         void *factory = NULL;
         ((void (*)(void *, void **))SLOT(*context, 3))(*context, &factory);
         if (factory) hook_factory(factory);
