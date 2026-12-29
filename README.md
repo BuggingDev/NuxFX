@@ -9,6 +9,7 @@ Adobe After Effects on Linux with Wine.
 [![NuxLink tests](https://github.com/BuggingDev/NuxFX/actions/workflows/nuxlink.yml/badge.svg?branch=main)](https://github.com/BuggingDev/NuxFX/actions/workflows/nuxlink.yml)
 [![Release](https://img.shields.io/github/v/release/BuggingDev/NuxFX?color=9999ff)](https://github.com/BuggingDev/NuxFX/releases/latest)
 [![License](https://img.shields.io/badge/license-GPL--3.0--or--later-9999ff)](LICENSE)
+[![Discord](https://img.shields.io/badge/Discord-Join_us-5865F2?logo=discord&logoColor=white)](https://discord.gg/AuFs3x7EZC)
 
 <a href="#quick-start"><img src="assets/readme/install.svg" alt="" width="16"> Install</a> &nbsp;&nbsp; <a href="#screenshots"><img src="assets/readme/photos.svg" alt="" width="16"> Screenshots</a> &nbsp;&nbsp; <a href="nuxlink/README.md"><img src="assets/readme/link.svg" alt="" width="16"> NuxLink</a> &nbsp;&nbsp; <a href="GUIDE.md"><img src="assets/readme/guide.svg" alt="" width="16"> Guide</a>
 
@@ -19,11 +20,25 @@ Adobe After Effects on Linux with Wine.
 <br><sub>After Effects 27.0 on Arch Linux · Wine 11.23 · Advanced 3D</sub>
 </p>
 
+## The easy way: NuxApps
+
+<a href="https://github.com/BuggingDev/AdobeNuxApp"><img src="assets/readme/nuxapps.png" alt="NuxApps installs, updates and opens both editors from one window" width="100%"></a>
+
+[NuxApps](https://github.com/BuggingDev/AdobeNuxApp) is our launcher. It downloads NuxFX for you, installs it, keeps it up to date and manages plug-ins, without the terminal.
+
+```sh
+git clone https://github.com/BuggingDev/AdobeNuxApp.git
+cd AdobeNuxApp
+./install.sh
+```
+
+Open **NuxApps** from your applications menu and press **Get NuxFX**. Prefer the terminal? Continue with the quick start.
+
 ## Quick start
 
 Already use PremiereNux? Close both editors and [reuse its Wine prefix](GUIDE.md#share-premierenux).
 Run `./install.sh --shared --ae-zip "/path/to/After Effects.zip"` from this checkout.
-The [NuxApps desktop manager](https://github.com/BuggingDev/AdobeNuxApp) also supports this setup.
+In NuxApps, use **Set up shared** on the **Setup** page.
 
 Bring the `Support Files` folder from a licensed Windows installation of **After Effects 2024, 2026 or 2027**.
 For 2026 and 2027, keep the Windows drive mounted for the shared Adobe files and runtime.
@@ -101,6 +116,10 @@ The 2027 Composition panel uses software display. RAM preview, Wayland and Roto 
 </p>
 
 </details>
+
+## Community
+
+<a href="https://discord.gg/AuFs3x7EZC"><img src="assets/readme/discord.png" alt="Join us on Discord" width="100%"></a>
 
 Based on [AEGNUX](https://github.com/relativemodder/aegnux). Adobe software and licenses are not included.
 [Documentation](GUIDE.md#documentation) · [Credits](GUIDE.md#credits-and-license)
