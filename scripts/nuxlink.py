@@ -17,6 +17,7 @@ CORE = Path("Program Files/Adobe/Common/Plug-ins/7.0/MediaCore")
 CEP = Path("Program Files (x86)/Common Files/Adobe/CEP/extensions/org.buggingdev.nuxlink")
 CEP4 = Path("Program Files/Common Files/Adobe/CEPServiceManager4/extensions") / CEP.name
 PANEL = Path("Scripts/ScriptUI Panels/NuxLink.jsx")
+STARTUP = Path("Scripts/Startup/NuxLink.jsx")
 
 
 def settings(key, name):
@@ -111,6 +112,7 @@ def pair(args, pp, ae, app, store):
     if not (ae / "dosdevices/z:").is_dir() or (ae / "dosdevices/z:").resolve() != Path("/"):
         raise ValueError("NuxFX needs Wine drive Z: mapped to /")
     links = {pr / CEP: panel, app / PANEL: REPO / "nuxlink/NuxLink.jsx",
+             app / STARTUP: REPO / "nuxlink/NuxLink.jsx",
              pr / "NuxLink": jobs, fx / "NuxLink": jobs}
     # Premiere CC 7 looks for HTML panels in the pre-2014 CEP directory.
     cc = pr / "Program Files/Adobe/Adobe Premiere Pro CC/Adobe Premiere Pro.exe"
@@ -167,7 +169,7 @@ def pair(args, pp, ae, app, store):
             if dest.is_symlink() and dest.readlink() == plan[dest]:
                 dest.unlink()
         raise
-    print("NuxLink ready. Open Window > Extensions > NuxLink and Window > NuxLink.jsx.")
+    print("NuxLink ready. Restart both editors and open Window > Extensions > NuxLink in Premiere.")
 
 
 def main():

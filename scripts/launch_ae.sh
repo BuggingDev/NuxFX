@@ -229,6 +229,7 @@ if [ "${AEGNUX_START_BOOST:-1}" = 1 ] && command -v busctl > /dev/null 2>&1; the
     fi
     if [ -n "${ae_lock:-}" ]; then exec {ae_lock}<&-; fi
     if [ -n "${plugin_lock:-}" ]; then exec {plugin_lock}>&-; fi
+    export NUXFX_EDITOR=1                                # NuxLink listens in this After Effects
     exec "${command_line[@]}" AfterFX.exe "$@"
 ) > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
 editor=$!

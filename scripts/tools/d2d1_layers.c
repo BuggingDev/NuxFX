@@ -30,6 +30,9 @@
 //                         Wine up to 11.17 and later builds without the fix put the corners of a rounded rectangle
 //                         outside of it (left - radius); it is passed on as a path
 //
+// It also wakes NuxLink. After Effects stops its script timer a second after another program gets the focus, so clips
+// sent from Premiere would wait until its window is clicked. See nuxlink_wait().
+//
 // Built without a C runtime or Windows headers (scripts/build_d2d1.sh).
 #include <stddef.h>
 #include <stdint.h>
@@ -53,6 +56,11 @@ API void AcquireSRWLockExclusive(SRWLOCK *);
 API void ReleaseSRWLockExclusive(SRWLOCK *);
 API int DisableThreadLibraryCalls(HANDLE);
 API uint32_t GetCurrentThreadId(void);
+API uint32_t GetCurrentProcessId(void);
+API uint32_t GetFileAttributesW(const WCHAR *);
+API HANDLE CreateThread(void *, size_t, uint32_t (*)(void *), void *, uint32_t, uint32_t *);
+API int CloseHandle(HANDLE);
+API void Sleep(uint32_t);
 
 __attribute__((used)) const char nuxfx_mark[] = "NuxFX Direct2D layers";
 
@@ -1281,8 +1289,51 @@ static void hook_factory(void *object)
     release(f);
 }
 
+// NuxLink's panel in Premiere writes C:\\NuxLink\\link.txt and its script in After Effects takes it away. While the file
+// is there, the main window gets the message of its own timer, which lets After Effects run its scripts once.
+static struct {
+    int (*enumerate)(int (*)(HANDLE, intptr_t), intptr_t);
+    int (*class_name)(HANDLE, WCHAR *, int);
+    uint32_t (*process)(HANDLE, uint32_t *);
+    int (*visible)(HANDLE);
+    int (*post)(HANDLE, uint32_t, uintptr_t, intptr_t);
+} user;
+static int nuxlink_wake(HANDLE window, intptr_t self)
+{
+    static const WCHAR main_window[] = u"AE_CApplication";
+    WCHAR name[32] = {0};
+    uint32_t process = 0;
+    user.process(window, &process);
+    // Premiere keeps an After Effects without a window for its linked clips. That one stays asleep.
+    if (process != (uint32_t)self || !user.visible(window)) return 1;
+    user.class_name(window, name, 32);
+    for (int i = 0; main_window[i]; ++i) if (name[i] != main_window[i]) return 1;
+    user.post(window, 0x113, 1, 0);                      // WM_TIMER
+    return 1;
+}
+static uint32_t nuxlink_wait(void *unused)
+{
+    (void)unused;
+    HANDLE library = LoadLibraryW(u"user32.dll");
+    if (!library) return 0;
+    *(void **)&user.enumerate = GetProcAddress(library, "EnumWindows");
+    *(void **)&user.class_name = GetProcAddress(library, "GetClassNameW");
+    *(void **)&user.process = GetProcAddress(library, "GetWindowThreadProcessId");
+    *(void **)&user.visible = GetProcAddress(library, "IsWindowVisible");
+    *(void **)&user.post = GetProcAddress(library, "PostMessageW");
+    if (!user.enumerate || !user.class_name || !user.process || !user.visible || !user.post) return 0;
+    for (;; Sleep(300))
+        if (GetFileAttributesW(u"C:\\NuxLink\\link.txt") != 0xffffffff)
+            user.enumerate(nuxlink_wake, (intptr_t)GetCurrentProcessId());
+}
+
 EXPORT HRESULT D2D1CreateFactory(uint32_t type, const GUID *iid, const void *options, void **out)
 {
+    static atomic_flag started = ATOMIC_FLAG_INIT;
+    if (!atomic_flag_test_and_set(&started)) {
+        HANDLE thread = CreateThread(NULL, 0, nuxlink_wait, NULL, 0, NULL);
+        if (thread) CloseHandle(thread);
+    }
     HRESULT (*create)(uint32_t, const GUID *, const void *, void **) = wine_function("D2D1CreateFactory");
     if (!create) return (HRESULT)0x80004005;
     HRESULT hr = create(type, iid, options, out);

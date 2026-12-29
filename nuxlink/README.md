@@ -2,7 +2,10 @@
 
 [NuxLink in PremiereNux](https://github.com/BuggingDev/PremiereNux/tree/main/nuxlink)
 sends a selection to this ScriptUI panel, preserving the original media and relative
-layer timing. A new render updates the linked item in Premiere. NuxFX can [reuse PremiereNux's Wine prefix](../GUIDE.md#share-premierenux)
+layer timing. In a shared Wine prefix the composition can stay
+[live in Premiere](https://github.com/BuggingDev/PremiereNux/tree/main/nuxlink#live-link) without a render. After
+Effects takes the clips by itself, also in the background and with this panel closed. (In the
+background this needs the library of `scripts/build_d2d1.sh`; without it, click the window of After Effects once.) Otherwise a new render updates the linked item in Premiere. NuxFX can [reuse PremiereNux's Wine prefix](../GUIDE.md#share-premierenux)
 or pair existing standalone installations. No server is required.
 
 For an optional importer in both editors, see [Influx](../INFLUX.md).

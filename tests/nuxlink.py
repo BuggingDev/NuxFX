@@ -98,7 +98,9 @@ class Pairing(unittest.TestCase):
         self.assertFalse((media / "Effect.aex").is_symlink())
         self.assertTrue((self.pp / "drive_c/NuxLink").samefile(self.store / "jobs"))
         self.assertTrue((self.app / nuxlink.PANEL).is_symlink())
+        self.assertTrue((self.app / nuxlink.STARTUP).samefile(self.app / nuxlink.PANEL))
         self.pair("--unlink")
+        self.assertFalse((self.app / nuxlink.STARTUP).is_symlink())
         self.assertFalse((self.pp / "drive_c/NuxLink").exists())
         self.assertTrue((media / "Effect.aex").is_file())
 
