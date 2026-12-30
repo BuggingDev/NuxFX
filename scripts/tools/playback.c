@@ -38,6 +38,21 @@ static int priority(const char *name)
     return 0;
 }
 
+// The other threads compute the pictures, and one waits for the next. With the usual slice each of them stood in line
+// behind whole turns of other programs when the processor was full. Priority and share stay the same.
+static void short_turns(int tid)
+{
+#ifdef SYS_sched_setattr
+    struct sched_attr attr = { .size = sizeof attr };
+    if (syscall(SYS_sched_getattr, tid, &attr, sizeof attr, 0) || attr.sched_policy != SCHED_NORMAL) return;
+    attr.sched_flags |= SCHED_FLAG_KEEP_POLICY;
+    attr.sched_runtime = 200000;                         // nanoseconds; ignored before Linux 6.12
+    syscall(SYS_sched_setattr, tid, &attr, 0);
+#else
+    (void)tid;
+#endif
+}
+
 static void hint(int tid, const char *name, int target)
 {
     // Keep kernel policy and existing higher priorities. Neither operation
@@ -57,7 +72,7 @@ static void hint(int tid, const char *name, int target)
         // Retry just the utilization hint if the kernel refuses the slice.
         attr.sched_flags |= SCHED_FLAG_KEEP_POLICY | SCHED_FLAG_UTIL_CLAMP_MIN;
         attr.sched_util_min = floor;
-        if (attr.sched_runtime > 500000) attr.sched_runtime = 500000;
+        attr.sched_runtime = 200000;
         if (!syscall(SYS_sched_setattr, tid, &attr, 0)) {
             applied = (int)floor;
         } else {
@@ -81,7 +96,7 @@ void watch_playback(pid_t pid)
     snprintf(path, sizeof path, "/proc/%d/task", pid);
     DIR *tasks = opendir(path);
     if (!tasks) { close(fd); return; }
-    struct { int tid, target; } seen[128] = {0};
+    struct { int tid, target; } seen[1024] = {0};
     unsigned next = 0;
     for (unsigned round = 0; poll(&event, 1, round < 80 ? 150 : 1000) == 0; ++round) {
         snprintf(path, sizeof path, "%d/comm", pid);
@@ -98,12 +113,12 @@ void watch_playback(pid_t pid)
             snprintf(path, sizeof path, "%d/comm", tid);
             if (!read_name(dirfd(tasks), path, name)) continue;
             int target = tid == pid ? -4 : priority(name);
-            if (!target) continue;
             size_t slot = 0;
-            while (slot < 128 && seen[slot].tid != tid && seen[slot].tid) ++slot;
-            if (slot < 128 && seen[slot].tid == tid && seen[slot].target == target) continue;
-            if (slot == 128) slot = next++ % 128;
-            hint(tid, name, target);
+            while (slot < 1024 && seen[slot].tid != tid && seen[slot].tid) ++slot;
+            if (slot < 1024 && seen[slot].tid == tid && seen[slot].target == target) continue;
+            if (slot == 1024) slot = next++ % 1024;
+            if (target) hint(tid, name, target);
+            else short_turns(tid);
             seen[slot].tid = tid;
             seen[slot].target = target;
         }

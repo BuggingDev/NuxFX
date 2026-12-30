@@ -15,6 +15,8 @@ jobs:
           node --check < nuxlink/NuxLink.jsx
           python3 -IB tests/nuxlink.py
           python3 -IB tests/shared_runtime.py
+          python3 -IB tests/ae_audio.py
+          python3 -IB tests/memory_limit.py
           tests/run_image_cache_test.sh
           tests/run_vk_startup_test.sh
           tests/run_menu_text_test.sh

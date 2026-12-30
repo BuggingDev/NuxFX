@@ -31,6 +31,10 @@
 #   sink (the sound server of the Direct3D 12 route) and no pacat to play the silent stream, or AEGNUX_AUDIO_DEVICES=0; see
 #   aegnux_audio_plan in common.sh): After Effects is told there is no audio device, so it opens no stream
 #   that could hang, and plays no sound. Set back to false whenever the plan is another one.
+# "Audio Hardware IO Settings" (Prefs-indep-general.txt), only when the audio plan is "host": 60 ms of latency in
+#   place of After Effects' default of 200 ms (scripts/ae_audio.py). A preview that is stopped went on sounding for
+#   240 ms, now 90 ms. 60 ms played 80 s without a break with the processor busy; 30 ms (65 ms) broke up now and then.
+#   AEGNUX_AUDIO_LATENCY=MS sets another latency, 0 leaves the setting alone.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 . "$HERE/common.sh"
@@ -241,5 +245,15 @@ printf '%s\n' "$DIRS" | while IFS= read -r dir; do
         esac
         apply_prefs "$prefs"
     done
+    if [ "${AEGNUX_LAUNCH_AUDIO:-$(aegnux_audio_plan)}" = host ] && command -v python3 > /dev/null 2>&1; then
+        for prefs in "$dir"/Adobe\ After\ Effects\ *\ Prefs-indep-general.txt; do
+            [ -f "$prefs" ] || continue
+            case "${AEGNUX_AUDIO_LATENCY:-}" in
+                0) ;;
+                '' | *[!0-9]*) python3 -I "$HERE/ae_audio.py" "$prefs" 60 ;;
+                *) python3 -I "$HERE/ae_audio.py" "$prefs" "$AEGNUX_AUDIO_LATENCY" force ;;
+            esac
+        done
+    fi
     echo "AE preferences applied for ${dir##*/}"
 done

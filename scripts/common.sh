@@ -9,7 +9,7 @@
 
 AEGNUX_CONFIG="${AEGNUX_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/aegnux/aegnux.conf}"
 # Keys read from the config file. Other lines are ignored; doctor.sh reports them.
-AEGNUX_CONFIG_KEYS="AEGNUX_CACHE_BEFORE_PLAYBACK AEGNUX_THREAD_HINTS AEGNUX_FORCE_ENGLISH AEGNUX_SHARED AEGNUX_NATIVE_LAUNCH AEGNUX_SHADER_CACHE AEGNUX_IMAGE_CACHE_MB AEGNUX_VK_STARTUP AEGNUX_PRESENT_WAIT AEGNUX_MENU_TEXT AEGNUX_START_BOOST AEGNUX_CRASH_REPORTER AEGNUX_TIMER_SLACK_NS AEGNUX_PREFETCH_MB AEGNUX_CUDA_CACHE AEGNUX_GL_UPLOAD AEGNUX_FETCH_UCRT AEGNUX_PR_HOME AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_OPENCL AEGNUX_FORCE_DIRECTX_COMPUTE AEGNUX_VIRTUAL_DESKTOP AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES AEGNUX_WINE_VERSION WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
+AEGNUX_CONFIG_KEYS="AEGNUX_CACHE_BEFORE_PLAYBACK AEGNUX_THREAD_HINTS AEGNUX_FORCE_ENGLISH AEGNUX_SHARED AEGNUX_NATIVE_LAUNCH AEGNUX_SHADER_CACHE AEGNUX_IMAGE_CACHE_MB AEGNUX_VK_STARTUP AEGNUX_PRESENT_WAIT AEGNUX_MENU_TEXT AEGNUX_START_BOOST AEGNUX_CRASH_REPORTER AEGNUX_TIMER_SLACK_NS AEGNUX_PREFETCH_MB AEGNUX_CUDA_CACHE AEGNUX_GL_UPLOAD AEGNUX_FETCH_UCRT AEGNUX_PR_HOME AEGNUX_HOME AEGNUX_LAYER_DIR AEGNUX_LOG_DIR AEGNUX_TEST_DIR AEGNUX_VULKAN AEGNUX_DISABLE_CUDA AEGNUX_OPENCL AEGNUX_FORCE_DIRECTX_COMPUTE AEGNUX_VIRTUAL_DESKTOP AEGNUX_DIRECTX_DISPLAY AEGNUX_GL_DISPLAY AEGNUX_SCR_AT_STARTUP AEGNUX_GL_PREFIX AEGNUX_SYSTEM_GL AEGNUX_REP_MOVSB AEGNUX_HIDE_HOME_SCREEN AEGNUX_COACHMARKS AEGNUX_EXTRA_OVERRIDES AEGNUX_WINEDEBUG AEGNUX_APIVER_LAYER AEGNUX_WAYLAND AEGNUX_D3D12_LIBDIR AEGNUX_DEFAULT_FONT AEGNUX_NULL_AUDIO AEGNUX_SOUND_KEEPALIVE AEGNUX_AUDIO_DEVICES AEGNUX_AUDIO_LATENCY AEGNUX_MEMORY_MB AEGNUX_WINE_VERSION WINE_BIN_DIR WINEPREFIX AE_DIR MESA_SRC MESA_BUILD DZN_PREFIX AE_VERSION"
 if [ -f "$AEGNUX_CONFIG" ]; then
     while IFS= read -r _aegnux_line || [ -n "$_aegnux_line" ]; do
         _aegnux_line=${_aegnux_line%$'\r'}
@@ -312,6 +312,30 @@ aegnux_set_pref() {
         END { if (insec && !done) out(); if (!seen) { print ""; print sec; out() } }
     ' | sed 's/$/\r/' > "$tmp" && cat "$tmp" > "$file"
     rm -f "$tmp"
+}
+
+# aegnux_memory_size [MEMINFO]: the memory in MiB that After Effects is told the machine has (scripts/tools/memory_size.c),
+# or nothing to tell it the truth. It fills all of it with previews but what its preferences leave to other programs (3 GB
+# of 32), however much those hold. So this is half of what is available at the start, 8 GB at least, and what it leaves.
+# AEGNUX_MEMORY_MB sets how much After Effects may fill, 0 tells the truth.
+aegnux_memory_size() {
+    local version file reserved=
+    version=$(aegnux_ae_version)
+    file="$(aegnux_ae_roaming)"
+    file="${file%/*}/dynamiclinkmanager/$version/memorybalancer${version%%.*}.xml"
+    if [ -f "$file" ]; then
+        reserved=$(tr -d '\r\n' < "$file" |
+            sed -n 's/.*<key>memorytouseforotherapplications<\/key> *<int [^>]*>\([0-9]*\)<.*/\1/p')
+    fi
+    awk -v chosen="${AEGNUX_MEMORY_MB:-}" -v reserved="${reserved:-3221225472}" '
+        /^MemTotal:/ { total = int($2 / 1024) }
+        /^MemAvailable:/ { size = int($2 / 2048) }
+        END {
+            if (chosen ~ /^[0-9]+$/) size = chosen + 0
+            else if (size > 0 && size < 8192) size = 8192
+            if (size > 0) size += int(reserved / 1048576)
+            if (size > 0 && size < total) print size
+        }' "${1:-/proc/meminfo}"
 }
 
 # aegnux_get_pref FILE SECTION KEY: prints the value of KEY in ["SECTION"] as it is written in the file (nothing

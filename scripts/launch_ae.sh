@@ -204,6 +204,16 @@ if aegnux_shared && [ "${AEGNUX_DISABLE_CUDA:-0}" != 1 ] && [ -f "$WINEPREFIX/dr
         preload+=("$frames")
     fi
 fi
+# After Effects sizes its previews by the memory that is available now, not by all of it.
+memory="$AEGNUX_HOME/lib/nuxfx_memory.so"
+unset NUXFX_MEMORY_MB
+if [ -f "$memory" ] && [[ "$memory" != *[[:space:]:]* ]]; then
+    NUXFX_MEMORY_MB=$(aegnux_memory_size)
+    if [ -n "$NUXFX_MEMORY_MB" ]; then
+        export NUXFX_MEMORY_MB
+        preload+=("$memory")
+    fi
+fi
 if [ "${#preload[@]}" -gt 0 ]; then
     libraries=$(IFS=:; echo "${preload[*]}")
     command_line+=(env "LD_PRELOAD=$libraries${LD_PRELOAD:+:$LD_PRELOAD}")
@@ -218,14 +228,16 @@ if [ -n "$VD_SIZE" ]; then
 fi
 # While it starts, After Effects goes before other applications (not before the desktop itself). It gets a systemd scope of
 # its own for that; without one it starts as before. The slice is named, or systemd nests the scope in one more slice
-# and the weight has nothing to compete with.
+# and the weight has nothing to compete with. The scope also keeps all but 2 GB of After Effects out of the swap: under load
+# the kernel moved cached preview frames there while a third of the memory was free.
 scope=
 if [ "${AEGNUX_START_BOOST:-1}" = 1 ] && command -v busctl > /dev/null 2>&1; then scope="app-nuxfx-$$.scope"; fi
 (
     if [ -n "$scope" ]; then
         timeout 2 busctl --user --quiet call org.freedesktop.systemd1 /org/freedesktop/systemd1 org.freedesktop.systemd1.Manager \
-            StartTransientUnit 'ssa(sv)a(sa(sv))' "$scope" fail 6 PIDs au 1 "$BASHPID" Description s "After Effects" Slice s app.slice \
-            CollectMode s inactive-or-failed CPUWeight t 10000 IOWeight t 10000 0 > /dev/null 2>&1
+            StartTransientUnit 'ssa(sv)a(sa(sv))' "$scope" fail 7 PIDs au 1 "$BASHPID" Description s "After Effects" Slice s app.slice \
+            CollectMode s inactive-or-failed CPUWeight t 10000 IOWeight t 10000 \
+            MemorySwapMax t 2147483648 0 > /dev/null 2>&1
     fi
     if [ -n "${ae_lock:-}" ]; then exec {ae_lock}<&-; fi
     if [ -n "${plugin_lock:-}" ]; then exec {plugin_lock}>&-; fi

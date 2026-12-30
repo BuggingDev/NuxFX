@@ -25,6 +25,11 @@ tmp=$(mktemp "$out.XXXXXXXX")
 "${CC:-cc}" -std=c11 -O2 -Wall -Wextra -fPIC -shared -fvisibility=hidden -o "$tmp" "$here/tools/menu_text.c" -ldl
 chmod 755 "$tmp"
 mv -f -- "$tmp" "$AEGNUX_HOME/lib/nuxfx_menu.so"
+# The library that tells After Effects how much memory it may count on.
+tmp=$(mktemp "$out.XXXXXXXX")
+"${CC:-cc}" -std=c11 -O2 -Wall -Wextra -fPIC -shared -fvisibility=hidden -o "$tmp" "$here/tools/memory_size.c" -ldl
+chmod 755 "$tmp"
+mv -f -- "$tmp" "$AEGNUX_HOME/lib/nuxfx_memory.so"
 # The Vulkan layer that makes After Effects' panels open faster on NVIDIA.
 mkdir -p "$AEGNUX_HOME/lib/vulkan"
 tmp=$(mktemp "$out.XXXXXXXX")
