@@ -26,6 +26,14 @@ if [ -e "$WINEPREFIX/.nuxapps-nuxfx.offline" ] && [ "${NUX_NETWORK_MODE:-}" != o
     fi
     exec "$net" offline "$BASH" "${BASH_SOURCE[0]}" "$@"
 fi
+# Optional native CSS profile. Re-enter once inside the per-launch mount namespace.
+control="${XDG_CONFIG_HOME:-$HOME/.config}/nuxcontrol"
+profile="$HOME/.local/lib/nuxcontrol/profile"
+if [ "${NUX_PROFILE:-1}" = 1 ] && [ -s "$control/ae.css" ] && [ -x "$profile" ]; then
+    export NUX_PROFILE=0
+    exec "$profile" ae "$control/ae.css" "$control" "$WINEPREFIX/drive_c" "$AE_DIR" \
+        "$BASH" "$HERE/launch_ae.sh" "$@"
+fi
 SECS=${1:-0}
 shift || true
 
@@ -192,6 +200,10 @@ LOGD="$AEGNUX_LOG_DIR/ae_$TS"
 mkdir -p "$LOGD"
 echo "$LOGD" > "$AEGNUX_LOG_DIR/LATEST"
 cd "$AE_DIR" || exit 1
+if [ -n "${NUX_COLORS:-}" ]; then
+    "$WINE_BIN_DIR/wine" "$HOME/.local/lib/nuxcontrol/palette.exe" || echo "Cannot apply Wine colors" >&2
+    unset NUX_COLORS
+fi
 
 command_line=()
 if [ "$SECS" -gt 0 ]; then command_line+=(timeout -s TERM "$SECS"); fi
@@ -242,6 +254,7 @@ if [ "${AEGNUX_START_BOOST:-1}" = 1 ] && command -v busctl > /dev/null 2>&1; the
     if [ -n "${ae_lock:-}" ]; then exec {ae_lock}<&-; fi
     if [ -n "${plugin_lock:-}" ]; then exec {plugin_lock}>&-; fi
     export NUXFX_EDITOR=1                                # NuxLink listens in this After Effects
+    if [ "${NUX_HIDE_LINK:-0}" = 1 ]; then unset NUXFX_EDITOR; fi
     exec "${command_line[@]}" AfterFX.exe "$@"
 ) > "$LOGD/out.log" 2> "$LOGD/err.log" < /dev/null &
 editor=$!
