@@ -400,3 +400,22 @@ NuxFX is free software under the GNU General Public License, version 3 or later
 (GPL-3.0-or-later): see [LICENSE](LICENSE) and [NOTICE](NOTICE) (Mesa and its dzn driver are
 MIT-licensed). Adobe and After Effects are trademarks of Adobe. NuxFX is not affiliated with Adobe.
 Running After Effects requires your own license from Adobe.
+
+## Nux Control
+
+For an optional local MCP server, CLI, CSS and preview memory profiles, use the
+[Nux Control installer and guide](https://github.com/BuggingDev/PremiereNux/tree/main/control)
+in the PremiereNux checkout. For a standalone NuxFX prefix run the following from NuxFX with both checkouts side by side.
+
+```sh
+( . scripts/common.sh && ../PremiereNux/control/install.sh "$WINEPREFIX" )
+```
+
+Open Window > Extensions > Nux Control to allow trusted local clients to run arbitrary ExtendScript for this session.
+Use `nux ae inspect` to check the connection. Set `preview { --memory-mb: 4096; }` in
+`~/.config/nuxcontrol/ae.css` for a 4096 MiB preview budget at the next launch. Remove the rule to restore automatic sizing.
+
+For native colors, append [Dusk](https://github.com/BuggingDev/PremiereNux/blob/main/control/examples/dusk.css)
+to `ae.css` and restart. The Direct2D layer remaps matching solid brushes and clears across the editor,
+including any graphics using those colors. Remove the rules for color-critical work. Browser CSS applies
+inside Nux Control. Native widgets have no browser layout tree.

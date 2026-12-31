@@ -1182,6 +1182,8 @@ static void hook_texts(void)
     release(factory);
 }
 
+#include "paint.h"
+
 static void hook_context(void *object)
 {
     void *c = query(object, &iid_context);
@@ -1189,6 +1191,7 @@ static void hook_context(void *object)
     void **table = *(void ***)c;
     hook_texts();
     AcquireSRWLockExclusive(&lock);
+    hook_paints(table);
     hook(table, CTX_BEGIN, begin_draw, &wine_begin_draw);
     hook(table, CTX_END, end_draw, &wine_end_draw);
     hook(table, CTX_PUSH, push_layer, &wine_push);
@@ -1374,6 +1377,9 @@ EXPORT HRESULT D2D1CreateDeviceContext(void *surface, const void *properties, vo
 int DllMain(HANDLE self, uint32_t reason, void *reserved)
 {
     (void)reserved;
-    if (reason == 1) DisableThreadLibraryCalls(self);
+    if (reason == 1) {
+        DisableThreadLibraryCalls(self);
+        read_paints();
+    }
     return 1;
 }
