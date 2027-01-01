@@ -1,10 +1,9 @@
 #!/bin/bash
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Supply the system32 API-set target for AE 27. Never set a global Wine override.
+# Supply the system32 API-set target for AE 27, in a shared prefix or NuxFX's own. Never set a global Wine override.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/common.sh"
-aegnux_shared || { echo "Requires shared mode" >&2; exit 1; }
 lockfile="$(realpath -e -- "$WINEPREFIX").plugins.lock"
 lock=${AEGNUX_UCRT_LOCK_FD:-}
 if ! [[ "$lock" =~ ^[0-9]+$ && /proc/self/fd/$lock -ef "$lockfile" ]]; then
@@ -30,7 +29,7 @@ if [ "${1:-}" = --download ]; then
     if [ -f "$cache" ]; then
         cp "$cache" "$temp/redist.exe"
     elif [ "${NUX_NETWORK_MODE:-}" = offline ] || [ -e "$WINEPREFIX/.nuxapps-nuxfx.offline" ]; then
-        echo "NuxFX is offline and Microsoft UCRT is not cached. Use install.sh --shared --windows DIR or enable editor internet for setup." >&2
+        echo "NuxFX is offline and Microsoft UCRT is not cached. Use install.sh --windows DIR or enable editor internet for setup." >&2
         exit 1
     else
         curl --proto '=https' --proto-redir '=https' -fsSL --max-time 90 "$url" -o "$temp/redist.exe"

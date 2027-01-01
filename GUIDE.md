@@ -68,8 +68,8 @@ scripts/launch_ae.sh
 The PremiereNux configuration supplies the Wine runner, prefix, registry and MediaCore folder.
 NuxFX keeps its own settings and logs. Its Direct2D fixes live next to AfterFX.exe.
 The shared prefix needs Adobe Desktop Common. Supply a Windows drive with `--windows DIR`
-if required. Keep Premiere closed for the first launch of After Effects 27. Shared ZIP installs
-default to `AEGNUX_FETCH_UCRT=1`. When the prefix still uses Wine's C runtime, NuxFX downloads
+if required. Keep Premiere closed for the first launch of After Effects 27. Shared ZIP installs and
+installs without Premiere default to `AEGNUX_FETCH_UCRT=1`. When the prefix still uses Wine's C runtime, NuxFX downloads
 a Microsoft redistributable over HTTPS, verifies its SHA-256 and extracts the x64 UCRT with
 `cabextract`. It backs up the Wine DLL in system32 and sets per-process Wine overrides.
 Use `--windows DIR` for a local System32 copy. Set `AEGNUX_FETCH_UCRT=0` to disable the download.
@@ -193,7 +193,7 @@ and `./install.sh` handles all three ([technical note](docs/technical-note.md#16
   source patch is [`patches-wine/0002`](patches-wine/0002-d2d1-reset-the-figure-count-with-the-figures.patch).
 - **C runtime.** About ten seconds after the start, After Effects 27 dies in Wine's builtin `ucrtbase.dll`. The installer
   copies Microsoft's `ucrtbase.dll` of the Windows installation into the prefix's `system32` and loads it for
-  `AfterFX.exe` only.
+  `AfterFX.exe` only. Without a Windows installation it downloads Microsoft's redistributable and checks its SHA-256.
 
 Tested on Arch Linux (the Direct3D 12 route) with After Effects 27.0, Wine 11.23, DXVK 3.0.1, vkd3d-proton 3.0.1 and Mesa
 25.2.8, on an install that `./install.sh` made from scratch:

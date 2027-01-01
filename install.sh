@@ -371,6 +371,9 @@ if [ "$SHARED" = 1 ]; then
     fi
 else
     say "  Wine runner       $WINE_VER ($WINE_HOW, checked by SHA-256)"
+    if [ "$AE_MAJOR" -ge 27 ] && [ "${AEGNUX_FETCH_UCRT:-1}" != 0 ]; then
+        say "  Microsoft UCRT    from the Windows installation, or downloaded and verified"
+    fi
 fi
 if [ "$DZN" = 1 ] && [ "$PREBUILT" = 1 ]; then
     MESA_PLAN="prebuilt package of this project (SHA-256 checked); built from source when none fits"
@@ -713,7 +716,7 @@ if [ "$AE_MAJOR" = 27 ] && [ -n "$OPT_ZIP" ] && ! grep -q '^AEGNUX_FORCE_ENGLISH
     printf 'AEGNUX_FORCE_ENGLISH=%s\n' "${AEGNUX_FORCE_ENGLISH:-1}" >> "$AEGNUX_CONFIG"
     export AEGNUX_FORCE_ENGLISH="${AEGNUX_FORCE_ENGLISH:-1}"
 fi
-if [ "$SHARED" = 1 ] && [ "$AE_MAJOR" = 27 ] && [ -n "$OPT_ZIP" ] && ! grep -q '^AEGNUX_FETCH_UCRT=' "$AEGNUX_CONFIG"; then
+if [ "$AE_MAJOR" = 27 ] && { [ "$SHARED" = 0 ] || [ -n "$OPT_ZIP" ]; } && ! grep -q '^AEGNUX_FETCH_UCRT=' "$AEGNUX_CONFIG"; then
     printf 'AEGNUX_FETCH_UCRT=%s\n' "${AEGNUX_FETCH_UCRT:-1}" >> "$AEGNUX_CONFIG"
 fi
 for kv in "AEGNUX_PR_HOME=${PR_ROOT:-}" "AEGNUX_SHARED=$SHARED" "AEGNUX_HOME=$AEGNUX_HOME" "AE_DIR=$AE_DIR" "WINE_BIN_DIR=$WINE_BIN_DIR" "WINEPREFIX=$WINEPREFIX"; do
@@ -989,7 +992,11 @@ else
         if [ -n "$UCRT_SRC" ]; then
             good "copied to the prefix: $UCRT_SRC"
         else
-            note "After Effects 2027 needs the ucrtbase.dll of your Windows installation (Windows/System32); run again with --windows DIR"
+            # A ZIP brings no Windows files: take Microsoft's redistributable, as a shared prefix does at its first start.
+            [ "${AEGNUX_FETCH_UCRT:-1}" = 0 ] || soft "downloading Microsoft's C runtime" "$HERE/scripts/shared_ucrt.sh" --download
+            if grep -aq "Wine builtin DLL" "$UCRT_DST" || ! aegnux_pe64_ok "$UCRT_DST"; then
+                note "After Effects 2027 closes with \"Crash in progress\" without Microsoft's ucrtbase.dll; run again with internet access, or with --windows DIR"
+            fi
         fi
     fi
 fi
