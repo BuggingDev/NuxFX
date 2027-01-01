@@ -210,7 +210,7 @@ if [ -f "$AE_DIR/AfterFX.exe" ]; then
                 if aegnux_shared; then
                     fail "Microsoft UCRT is missing. Close both editors, run scripts/shared_ucrt.sh --download or use --windows DIR."
                 else
-                    warn "After Effects 27 needs the ucrtbase.dll of your Windows installation in the prefix (system32) and an override for AfterFX.exe, otherwise it exits about ten seconds after the start; run ./install.sh --windows DIR"
+                    fail "After Effects 27 needs Microsoft's ucrtbase.dll in the prefix (system32) and an override for AfterFX.exe, otherwise it shows \"Crash in progress\" about ten seconds after the start; run ./install.sh again with internet access, or with --windows DIR"
                 fi
             fi ;;
     esac

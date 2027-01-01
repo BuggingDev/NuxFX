@@ -140,6 +140,13 @@ class SharedRuntime(unittest.TestCase):
         self.assertEqual(dst.read_bytes(), original)
         self.assertFalse((self.prefix / ".nuxfx-ucrt").exists())
         self.assertEqual(list(dst.parent.iterdir()), [dst])
+        # NuxFX's own prefix gets the same download and the same checks.
+        self.env["AEGNUX_SHARED"] = "0"
+        (self.prefix / ".nuxfx-shared").unlink()
+        r = subprocess.run([tool, "--download"], env=self.env, text=True, capture_output=True, timeout=5)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("checksum mismatch", r.stderr)
+        self.assertEqual(dst.read_bytes(), original)
 
     @unittest.skipUnless((ROOT.parent / "PremiereNux/scripts/launch_premiere.sh").is_file(),
                          "requires the sibling PremiereNux checkout")

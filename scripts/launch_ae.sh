@@ -38,10 +38,10 @@ SECS=${1:-0}
 shift || true
 
 ae_version=$(aegnux_ae_version)
-if aegnux_shared && [ "${AEGNUX_FETCH_UCRT:-0}" = 1 ] &&
+if [ "${AEGNUX_FETCH_UCRT:-0}" = 1 ] &&
         [[ "$ae_version" == 27.* ]] && grep -aq "Wine builtin DLL" "$WINEPREFIX/drive_c/windows/system32/ucrtbase.dll"; then
     if ! "$HERE/shared_ucrt.sh" --download; then
-        msg="After Effects needs Microsoft UCRT. Close both editors and retry with internet access or run install.sh --shared --windows DIR."
+        msg="After Effects needs Microsoft UCRT. Close both editors and retry with internet access or run install.sh --windows DIR."
         echo "$msg" >&2
         command -v notify-send >/dev/null && notify-send NuxFX "$msg"
         exit 1
