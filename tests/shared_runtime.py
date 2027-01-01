@@ -45,6 +45,25 @@ class SharedRuntime(unittest.TestCase):
         self.assertEqual(r.returncode == 0, ok, r.stdout + r.stderr + "".join(p.read_text() for p in self.root.rglob("err.log")))
         return r.stdout
 
+    def test_after_effects_is_not_a_plugin(self):
+        def refused(source):
+            r = subprocess.run([TOOL, source], env=self.env, text=True, capture_output=True, timeout=20)
+            self.assertNotEqual(r.returncode, 0)
+            return r.stderr
+        package = self.root / "After Effects.ZIP"
+        for member in ("AE/Support Files/AfterFX.exe", "products/AEFT/AdobeAfterEffects27AllTrial.zip"):
+            with ZipFile(package, "w") as archive:
+                archive.writestr("Set-up.exe", b"MZ")
+                archive.writestr(member, b"MZ")
+            self.assertIn("After Effects itself", refused(package))
+        self.assertIn("--ae-dir", refused(self.ae))
+        effect = self.root / "Effect.aex"
+        effect.write_bytes(b"MZ")
+        (self.ae / "AfterFX.exe").unlink()
+        # The package is named for what it is before an installation exists, a plug-in has to wait for one.
+        self.assertIn("--ae-zip", refused(package))
+        self.assertIn("not installed yet", refused(effect))
+
     def test_effect_bundle_and_backup(self):
         src = self.root / "Pack"
         src.mkdir()
