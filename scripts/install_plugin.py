@@ -14,6 +14,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from ae_payload import packaged
 from nuxlink import CORE, CEP, PANEL
 
 TYPES = {".aex": "MediaCore", ".jsx": "ScriptUI", ".jsxbin": "ScriptUI", ".ffx": "Presets"}
@@ -86,10 +87,15 @@ def main():
     action.add_argument("--remove")
     action.add_argument("--list", action="store_true")
     args = cli.parse_args()
+    if args.source is not None and packaged(args.source):
+        flag = "--ae-dir" if args.source.is_dir() else "--ae-zip"
+        raise ValueError(f"{args.source.name} is After Effects itself, not a plug-in. Choose it as the source on the "
+                         f"Setup page of NuxApps and press Install, or run ./install.sh {flag} PATH")
     prefix = Path(os.environ["WINEPREFIX"]).resolve()
     app = Path(os.environ["AE_DIR"]).resolve()
     if not (prefix / "system.reg").is_file() or not (app / "AfterFX.exe").is_file():
-        raise ValueError("Install NuxFX first")
+        raise ValueError("After Effects is not installed yet, and plug-ins go into it. Install it first: on the Setup "
+                         "page of NuxApps, or with ./install.sh")
     roots = {"MediaCore": prefix / "drive_c" / CORE, "CEP": prefix / "drive_c" / CEP.parent,
              "ScriptUI": app / PANEL.parent, "Presets": app / "Presets/NuxFX"}
     with open(str(prefix) + ".plugins.lock", "a") as lock:

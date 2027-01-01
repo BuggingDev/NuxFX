@@ -33,6 +33,17 @@ def nested_zip(archive, stack, filename):
     return stack.enter_context(ZipFile(stream))
 
 
+def packaged(source):
+    """Whether SOURCE is After Effects itself. Reads names only, so a large package takes no time."""
+    if source.is_dir():
+        return any((source / p).is_file() for p in ("AfterFX.exe", "Support Files/AfterFX.exe"))
+    if source.suffix.lower() != ".zip" or not source.is_file():
+        return False
+    with ZipFile(source) as archive:
+        names = ["/" + name.lower() for name in archive.namelist()]
+    return any(n.endswith(("/support files/afterfx.exe", f"/{AEFT}.zip")) for n in names)
+
+
 def subtree(archive, root):
     files = {}
     seen = set()
