@@ -31,7 +31,7 @@ Adobe After Effects on Linux with Wine.
 curl -fsSL https://raw.githubusercontent.com/BuggingDev/AdobeNuxApp/main/get.sh | sh
 ```
 
-It takes a few seconds, builds nothing and does not use `sudo`. You can also [install it without a terminal](https://github.com/BuggingDev/AdobeNuxApp#install).
+It takes a few seconds, builds nothing and does not use `sudo`. No terminal? Download `nuxapps` from the [latest release](https://github.com/BuggingDev/AdobeNuxApp/releases/latest), allow it to run in its file properties, and open it.
 Open **NuxApps** from your applications menu and press **Get NuxFX**. Prefer the terminal? Continue with the quick start.
 
 ## Quick start
