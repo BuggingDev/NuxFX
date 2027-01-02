@@ -47,8 +47,8 @@ You need:
 
 The installer shows its plan and asks once. Downloads are checked by SHA-256, and finished parts are
 skipped when you run it again. Options: `./install.sh --help`. Update: `git pull`, then
-`./install.sh`. Uninstall: `scripts/stop_ae.sh`, then delete `~/.local/share/aegnux`,
-`~/.config/aegnux` and the menu entry. The same steps by hand:
+`./install.sh`. Uninstall: `scripts/uninstall.sh` shows what it removes and asks first. With `--shared` it takes only
+After Effects out of PremiereNux's prefix. Projects and your own files stay. The same steps by hand:
 [docs/manual-installation.md](docs/manual-installation.md).
 
 ## Share PremiereNux
