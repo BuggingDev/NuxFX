@@ -267,6 +267,12 @@ if [ -n "$native" ] && [ "${AEGNUX_THREAD_HINTS:-1}" = 1 ] &&
     "$native" --watch "$$" "$editor" > "$LOGD/threads.log" 2>&1 < /dev/null &
     watcher=$!
 fi
+# Fonts installed while After Effects is open reach its font menu through this helper of NuxApps. It ends with
+# After Effects.
+font_helper="$HOME/.local/share/nuxapps/nux-fonts"
+if [ "$SECS" = 0 ] && [ -x "$font_helper" ]; then
+    "$font_helper" 1 "$editor" "$WINE_BIN_DIR/wine" > "$LOGD/fonts.log" 2>&1 < /dev/null &
+fi
 wait "$editor"
 rc=$?
 editor=
