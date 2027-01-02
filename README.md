@@ -25,14 +25,13 @@ Adobe After Effects on Linux with Wine.
 
 <a href="https://github.com/BuggingDev/AdobeNuxApp"><img src="assets/readme/nuxapps.png" alt="NuxApps installs, updates and opens both editors from one window" width="100%"></a>
 
-[NuxApps](https://github.com/BuggingDev/AdobeNuxApp) is our launcher. It downloads NuxFX for you, installs it, keeps it up to date and manages plug-ins, without the terminal.
+[NuxApps](https://github.com/BuggingDev/AdobeNuxApp) is our launcher. It downloads NuxFX for you, installs it, keeps it up to date and manages plug-ins. Paste this into a terminal once:
 
 ```sh
-git clone https://github.com/BuggingDev/AdobeNuxApp.git
-cd AdobeNuxApp
-./install.sh
+curl -fsSL https://raw.githubusercontent.com/BuggingDev/AdobeNuxApp/main/get.sh | sh
 ```
 
+It takes a few seconds, builds nothing and does not use `sudo`. You can also [install it without a terminal](https://github.com/BuggingDev/AdobeNuxApp#install).
 Open **NuxApps** from your applications menu and press **Get NuxFX**. Prefer the terminal? Continue with the quick start.
 
 ## Quick start
