@@ -11,9 +11,10 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          for file in install.sh scripts/common.sh scripts/launch_ae.sh scripts/build_launch.sh scripts/build_shader_cache.sh scripts/build_d2d1.sh tests/run_image_cache_test.sh tests/run_vk_startup_test.sh tests/run_menu_text_test.sh tests/run_startup_pages_test.sh scripts/install_plugin.sh scripts/shared_ucrt.sh; do bash -n "$file"; done
+          for file in install.sh scripts/common.sh scripts/launch_ae.sh scripts/build_launch.sh scripts/build_shader_cache.sh scripts/build_d2d1.sh tests/run_image_cache_test.sh tests/run_vk_startup_test.sh tests/run_menu_text_test.sh tests/run_startup_pages_test.sh scripts/install_plugin.sh scripts/shared_ucrt.sh scripts/uninstall.sh; do bash -n "$file"; done
           node --check < nuxlink/NuxLink.jsx
           python3 -IB tests/nuxlink.py
+          tests/uninstall.sh
           python3 -IB tests/shared_runtime.py
           python3 -IB tests/ae_audio.py
           python3 -IB tests/memory_limit.py
